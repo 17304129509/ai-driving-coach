@@ -12,6 +12,10 @@ val localProps = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) }
 }
 val baiduAk: String = localProps.getProperty("baidu.ak").orEmpty()
+val releaseStoreFile: String? = localProps.getProperty("release.storeFile")
+val releaseStorePassword: String? = localProps.getProperty("release.storePassword")
+val releaseKeyAlias: String? = localProps.getProperty("release.keyAlias")
+val releaseKeyPassword: String? = localProps.getProperty("release.keyPassword")
 
 android {
     namespace = "com.yujian.drive"
@@ -31,6 +35,17 @@ android {
         buildConfigField("String", "BUILD_FLAVOR", "\"phone\"")
     }
 
+    signingConfigs {
+        if (!releaseStoreFile.isNullOrBlank() && rootProject.file(releaseStoreFile).exists()) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
@@ -39,6 +54,7 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

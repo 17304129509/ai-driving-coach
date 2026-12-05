@@ -10,6 +10,7 @@ captures/
 *.aab
 *.jks
 *.keystore
+keystore/*.txt
 docs/screenshots/raw/
 .kotlin/
 

@@ -4,3 +4,9 @@ sdk.dir=C\:\\Users\\YOUR_USER\\AppData\\Local\\Android\\Sdk
 
 # Optional: used only when a map/navigation adapter is wired in.
 baidu.ak=
+
+# Release signing (optional; release build is unsigned if omitted).
+release.storeFile=keystore/yujian-release.jks
+release.storePassword=CHANGE_ME
+release.keyAlias=yujian
+release.keyPassword=CHANGE_ME

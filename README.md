@@ -220,7 +220,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - **没有真车路测**：算法在合成数据 + 模拟器上验证；真实道路阈值需要上车标定（见 `docs/TESTING.md` 的真机清单）。
 - **单目测距是估计值**：事件卡会写「约 X 米」「估计距离」，并给视觉置信度；低置信度事件只记录、不提醒。
 - **场景是离线推断**：没有地图 Key 时，匝道/路口识别会有误差，界面会标注「路型未知」。
-- **百度/高德未接入**：Adapter 已预留，第一版刻意不引入网络权限。
+- **百度/高德未接入**：Adapter 已预留，第一版刻意不引入网络权限；AK 申请所需的包名/SHA1 已备好（见 `docs/BAIDU_SETUP.md`），拿到 AK 后即可接 1.1。
 - **MuMu 模拟器状态栏图标**：框架层已确认 `LIGHT_STATUS_BARS` 生效，MuMu 覆盖层仍显示白色图标；真机不受影响。
 - **视频录制**：代码支持 CameraX VideoCapture，视频默认关闭；模拟器上未做稳定性验证。
 
@@ -228,7 +228,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | 文件 | 说明 |
 |---|---|
-| [`dist/yujian-1.0.0-debug.apk`](dist/yujian-1.0.0-debug.apk) | 可安装 Debug APK（55,093,592 bytes） |
+| [`dist/yujian-1.0.0-release.apk`](dist/yujian-1.0.0-release.apk) | **推荐**：已签名的 Release APK（47,677,764 bytes，版本 1.0.0） |
+| [`dist/yujian-1.0.0-debug.apk`](dist/yujian-1.0.0-debug.apk) | Debug APK（55,093,592 bytes，版本 1.0.0-dev） |
 | [`docs/demo.mp4`](docs/demo.mp4) | 56 秒 6× 回放演示 |
 | [`docs/screenshots`](docs/screenshots) | 22 张最终截图 |
 | 源码 | 本仓库 |
@@ -236,10 +237,23 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 APK SHA-256：
 
 ```text
-EBD69D275C75957271314432E1EEE507062AF28C5100CA3E510DCF05629ABF8E
+Release: 38771C2C8508A5552602B52920F0A69BC9A291648FDACE068285A175DF3F64C8
+Debug  : EBD69D275C75957271314432E1EEE507062AF28C5100CA3E510DCF05629ABF8E
 ```
 
-> Debug 包使用 Android 默认 debug keystore 签名；正式上架/真机分发请自行生成 release keystore，并同步百度 Key 的 SHA1 绑定。
+> Release 包使用项目专用 `keystore/yujian-release.jks` 签名（本地文件，不入库）。请备份 keystore 和密码；丢失后无法用同一 SHA1 更新已上架应用。签名信息见 [docs/BAIDU_SETUP.md](docs/BAIDU_SETUP.md)。
+
+## 百度地图 AK 申请
+
+直接填写：
+
+| 字段 | 值 |
+|---|---|
+| PackageName | `com.yujian.drive` |
+| 开发版 SHA1 | `71:54:DC:D4:25:1E:69:60:65:5A:A8:03:F7:A2:27:5A:CC:76:D7:8B` |
+| 发布版 SHA1 | `51:89:76:AE:5B:46:E4:4D:4D:4D:27:26:28:F2:12:4A:32:48:A2:C6` |
+
+完整步骤、SDK 选择、AK 写入位置见 [docs/BAIDU_SETUP.md](docs/BAIDU_SETUP.md)。拿到 AK 后发给开发者，或写入 `local.properties` 的 `baidu.ak=`。
 
 ## 文档索引
 
@@ -249,6 +263,7 @@ EBD69D275C75957271314432E1EEE507062AF28C5100CA3E510DCF05629ABF8E
 - [测试报告](docs/TESTING.md)
 - [90 秒演示脚本](docs/DEMO_SCRIPT.md)
 - [隐私与安全边界](docs/PRIVACY.md)
+- [百度 AK 申请与接入](docs/BAIDU_SETUP.md)
 - [路线图](docs/ROADMAP.md)
 - [与方案书/里程碑的对应](docs/EVALUATION.md)
 
