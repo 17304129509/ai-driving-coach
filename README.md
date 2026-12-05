@@ -209,7 +209,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 │   ├── EVALUATION.md
 │   ├── demo.mp4
 │   └── screenshots/
-├── dist/                    # 可安装 APK（构建产物副本）
+├── dist/                    # 本地构建产物（不入库，见「交付物」）
 └── gradle/                  # version catalog + wrapper
 ```
 
@@ -227,13 +227,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | 文件 | 说明 |
 |---|---|
-| [`dist/yujian-1.0.0-release.apk`](dist/yujian-1.0.0-release.apk) | **推荐**：已签名的 Release APK（50,808,207 bytes，版本 1.0.0） |
-| [`dist/yujian-1.0.0-debug.apk`](dist/yujian-1.0.0-debug.apk) | Debug APK（58,400,840 bytes，版本 1.0.0-dev） |
+| 源码 | 本仓库；`./gradlew assembleRelease` 可复现构建 |
 | [`docs/demo.mp4`](docs/demo.mp4) | 56 秒 6× 回放演示 |
 | [`docs/screenshots`](docs/screenshots) | 22 张最终截图 |
-| 源码 | 本仓库 |
 
-APK SHA-256：
+安装包（Release APK 约 50 MB）体积过大，不随仓库分发：请本地构建，或从 Releases 页面下载。
+
+1.0.0 构建产物的 SHA-256（用于校验本地构建结果）：
 
 ```text
 Release: 8B5E542881115B95DCA0694D6A536E130AADC0CA9CBC3242C11EC0336C4F1552
