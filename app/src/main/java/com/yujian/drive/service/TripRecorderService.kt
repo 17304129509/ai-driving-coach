@@ -1,6 +1,7 @@
 package com.yujian.drive.service
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -231,7 +232,9 @@ class TripRecorderService : LifecycleService() {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private fun updateNotification(force: Boolean) {
+        if (!hasNotificationPermission()) return
         val now = System.currentTimeMillis()
         if (!force && now - lastNotificationAt < 15_000L) return
         lastNotificationAt = now
@@ -276,8 +279,9 @@ class TripRecorderService : LifecycleService() {
             .build()
     }
 
+    @SuppressLint("MissingPermission")
     private fun postCompletionNotification(tripId: String, distanceMeters: Double) {
-        if (!container.tripCoordinator.hasNotificationPermission()) return
+        if (!hasNotificationPermission()) return
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_TRIP_ID, tripId)
@@ -348,6 +352,11 @@ class TripRecorderService : LifecycleService() {
 
     private fun hasCameraPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
 
     override fun onDestroy() {
         // If the system tears the service down while a trip is open, salvage what we

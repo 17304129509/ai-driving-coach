@@ -236,7 +236,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 APK SHA-256：
 
 ```text
-928CF2C7B2F2E8EEBE73951207CE67468DEFD97148A54E56247D5A59E27516D5
+EBD69D275C75957271314432E1EEE507062AF28C5100CA3E510DCF05629ABF8E
 ```
 
 > Debug 包使用 Android 默认 debug keystore 签名；正式上架/真机分发请自行生成 release keystore，并同步百度 Key 的 SHA1 绑定。
