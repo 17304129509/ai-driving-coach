@@ -1,0 +1,6 @@
+# Copy to local.properties and fill in your own paths.
+# Do not commit local.properties.
+sdk.dir=C\:\\Users\\YOUR_USER\\AppData\\Local\\Android\\Sdk
+
+# Optional: used only when a map/navigation adapter is wired in.
+baidu.ak=
