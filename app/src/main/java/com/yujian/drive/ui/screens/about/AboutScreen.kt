@@ -118,6 +118,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Pill("Room", color = palette.textSecondary, background = palette.surfaceElevated)
                     Pill("TFLite", color = palette.textSecondary, background = palette.surfaceElevated)
+                    Pill("百度定位", color = palette.textSecondary, background = palette.surfaceElevated)
                     Pill("纯 Kotlin 分析内核", color = palette.positive, background = palette.positiveSoft)
                 }
             }

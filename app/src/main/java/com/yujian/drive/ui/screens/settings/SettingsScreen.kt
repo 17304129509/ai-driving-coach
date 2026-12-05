@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -283,6 +284,19 @@ fun SettingsScreen(
                         checked = settings.economyMode,
                         onCheckedChange = vm::setEconomyMode,
                     )
+                    HorizontalDivider(color = palette.hairline)
+                    SettingSwitchRow(
+                        icon = Icons.Rounded.Public,
+                        title = "百度定位增强",
+                        subtitle = if (BuildConfig.BAIDU_AK.isBlank()) {
+                            "未配置 AK；当前只使用系统定位，完全离线"
+                        } else {
+                            "联网获取更稳的定位与路名；关闭后完全离线"
+                        },
+                        checked = settings.baiduEnabled && BuildConfig.BAIDU_AK.isNotBlank(),
+                        enabled = BuildConfig.BAIDU_AK.isNotBlank(),
+                        onCheckedChange = vm::setBaiduEnabled,
+                    )
                 }
             }
 
@@ -437,6 +451,7 @@ private fun SettingSwitchRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     val palette = LocalYujianPalette.current
     Row(
@@ -454,6 +469,7 @@ private fun SettingSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color(0xFF201607),
                 checkedTrackColor = palette.accent,

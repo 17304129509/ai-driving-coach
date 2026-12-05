@@ -68,7 +68,7 @@
 | `ui/vm` | 各屏 ViewModel，StateFlow |
 | `session` | `TripSessionStore`、`TripCoordinator` |
 | `service` | `TripRecorderService` 前台服务 |
-| `sensors` | 50Hz IMU、GPS |
+| `sensors` | 50Hz IMU、系统 GPS、可选百度定位（`BaiduLocationProvider`） |
 | `camera` | CameraX ImageAnalysis、可选 VideoCapture |
 | `vision` | TFLite EfficientDet-Lite0 封装、亮度转换 |
 | `audio` / `feedback` | TTS、震动 |
@@ -93,6 +93,7 @@ sequenceDiagram
     S->>E: start(tripId, settings)
     S->>IMU: register 50Hz
     S->>GPS: request 1Hz
+    S->>GPS: 可选：启动百度 Location SDK 1Hz（失败回退系统 GPS）
     S->>CAM: bind ImageAnalysis (+VideoCapture)
     loop 每 20ms
         IMU-->>E: ImuSample
@@ -190,12 +191,13 @@ focus_habit                    (id = 1)
 - 纯 Kotlin 版本 APK 少 ~40MB，无需 NDK，且能在 JVM 上用合成图像测试；
 - 代价：极端光照/遮挡下鲁棒性不如成熟 CV 库，第一版用置信度和降级兜底。
 
-### ADR-2 场景离线推断，不硬依赖地图 SDK
+### ADR-2 场景离线推断，百度定位作为可选增强
 
 - 没有 Key / 没有网络 / 模拟器里都能完整演示；
 - 用 HMM + 运动学特征能区分高速、匝道、路口、拥堵；
-- 地图上下文通过 `NavigationContext` 注入，`SceneEngine` 已支持覆盖与来源标注；
-- 第一版不申请 INTERNET 权限，隐私叙事更干净。
+- 百度 **Location SDK** 已接入：提供更稳的位置、速度、路名与道路上下文，通过 `NavigationContext` 注入 `SceneEngine`；
+- 百度定位可在设置关闭；关闭后完全离线，事件/画像/时机/周报不依赖网络；
+- 百度 **导航 SDK**（限速/路口/匝道数据）留到 1.1，不在第一版硬依赖。
 
 ### ADR-3 算法内核不依赖 Android
 
@@ -221,7 +223,7 @@ focus_habit                    (id = 1)
 | 分析帧率 | 5 fps | CameraX 帧节流 180ms |
 | 分析分辨率 | 320×180 | 640×480 中心裁剪后缩放 |
 | TFLite | 隔帧、2 线程 | EfficientDet-Lite0 int8/float16 模型 |
-| 30 分钟掉电 | <15% | 后摄 5fps + 传感器 50Hz + 无网络；省电模式可关相机 |
+| 30 分钟掉电 | <15% | 后摄 5fps + 传感器 50Hz + 百度定位 1Hz；省电模式可关相机 |
 | 机身温度 | <42℃ | 单线程视觉、帧节流、无云端 |
 | 存储 | 1Hz 遥测 + 事件 | 30 分钟约数十 KB，不含视频 |
 

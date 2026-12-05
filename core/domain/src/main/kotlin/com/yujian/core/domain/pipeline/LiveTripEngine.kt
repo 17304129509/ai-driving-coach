@@ -14,6 +14,7 @@ import com.yujian.core.domain.model.FeedbackVerdict
 import com.yujian.core.domain.model.ImuSample
 import com.yujian.core.domain.model.LocationSample
 import com.yujian.core.domain.model.MathUtils
+import com.yujian.core.domain.model.NavigationContext
 import com.yujian.core.domain.model.PromptRecord
 import com.yujian.core.domain.model.QuietMode
 import com.yujian.core.domain.model.RoadScene
@@ -102,6 +103,8 @@ class LiveTripEngine(
     private val scenes = mutableListOf<SceneSnapshot>()
     private val features = mutableListOf<SceneFeatures>()
     private val visionHistory = mutableListOf<VisionSample>()
+    private val navigationHistory = mutableListOf<NavigationContext>()
+    private var lastNavigationTimestamp = 0L
     private val prompts = mutableListOf<PromptRecord>()
     private val deferredDecisions = mutableMapOf<Long, TimingDecision>()
     private val promptedRiskChannels = mutableMapOf<Long, MutableSet<com.yujian.core.domain.model.PromptChannel>>()
@@ -161,6 +164,7 @@ class LiveTripEngine(
         imu: ImuSample,
         attitude: com.yujian.core.domain.model.AttitudeSample?,
         location: LocationSample?,
+        navigation: NavigationContext? = null,
     ): LiveSampleResult {
         if (!active) {
             return LiveSampleResult(emptyList(), emptyList(), snapshot())
@@ -177,8 +181,12 @@ class LiveTripEngine(
         val vision = latestVision?.takeIf { imu.timestampMillis - it.timestampMillis <= 2_000L }
         val vehicle = projector.process(imu, attitude, location)
         maxSpeedMps = max(maxSpeedMps, vehicle.speedMps)
+        if (navigation != null && navigation.timestampMillis != lastNavigationTimestamp) {
+            lastNavigationTimestamp = navigation.timestampMillis
+            navigationHistory += navigation
+        }
         featureExtractor.add(vehicle, vision, location)?.let { features += it }
-        onlineScene.add(vehicle, vision, location)?.let {
+        onlineScene.add(vehicle, vision, location, navigation)?.let {
             scenes += it
             latestScene = it
         }
@@ -258,7 +266,7 @@ class LiveTripEngine(
         }
         val duration = ((endedAtMillis - startedAtMillis) / 1000.0).coerceAtLeast(1.0)
         val finalScenes = if (features.isNotEmpty()) {
-            SceneEngine(config.scene).analyze(features, emptyList())
+            SceneEngine(config.scene).analyze(features, navigationHistory)
         } else {
             scenes
         }
@@ -546,6 +554,8 @@ class LiveTripEngine(
         scenes.clear()
         features.clear()
         visionHistory.clear()
+        navigationHistory.clear()
+        lastNavigationTimestamp = 0L
         prompts.clear()
         deferredDecisions.clear()
         promptedRiskChannels.clear()

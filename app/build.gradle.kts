@@ -33,6 +33,7 @@ android {
 
         buildConfigField("String", "BAIDU_AK", "\"${baiduAk.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "BUILD_FLAVOR", "\"phone\"")
+        manifestPlaceholders["BAIDU_AK"] = baiduAk.replace("\"", "\\\"")
     }
 
     signingConfigs {
@@ -133,6 +134,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.tflite.task.vision)
+    implementation(libs.baidu.location)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

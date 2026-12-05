@@ -12,4 +12,5 @@ data class AppSettings(
     val onboardingDone: Boolean = false,
     val showDemoData: Boolean = true,
     val demoSeeded: Boolean = false,
+    val baiduEnabled: Boolean = true,
 )

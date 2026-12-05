@@ -75,6 +75,7 @@ import com.yujian.core.domain.model.EventType
 import com.yujian.core.domain.model.PromptChannel
 import com.yujian.core.domain.model.PromptRecord
 import com.yujian.core.domain.model.TimingLevel
+import com.yujian.drive.BuildConfig
 import com.yujian.drive.data.AppContainer
 import com.yujian.drive.session.SessionPhase
 import com.yujian.drive.ui.components.BrandMark
@@ -271,7 +272,13 @@ private fun RecordingContent(
                 }
                 Spacer(Modifier.weight(1f))
                 Pill(
-                    text = "本地分析",
+                    text = if (!state.isDemo && state.settings.baiduEnabled &&
+                        BuildConfig.BAIDU_AK.isNotBlank()
+                    ) {
+                        "端侧 + 百度定位"
+                    } else {
+                        "端侧分析"
+                    },
                     color = palette.positive,
                     background = palette.positiveSoft,
                     icon = Icons.Rounded.CameraAlt,

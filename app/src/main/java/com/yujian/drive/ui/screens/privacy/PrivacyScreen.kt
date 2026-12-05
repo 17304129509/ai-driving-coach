@@ -73,7 +73,7 @@ fun PrivacyScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "驭见不卖数据，也不把驾驶变成监控。第一版没有联网权限，所有分析在本机完成；原始视频默认不保存、不上传。",
+                "驭见不卖数据，也不把驾驶变成监控。相机与 IMU 分析在本机完成；百度定位增强开启时会联网，可随时关闭。原始视频默认不保存、不上传。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textSecondary,
             )
@@ -89,6 +89,7 @@ fun PrivacyScreen(
                 Spacer(Modifier.height(12.dp))
                 PrivacyLine("相机画面只用于实时分析，默认不落盘；开启「保存视频」后也只存本机。")
                 PrivacyLine("IMU、定位、视觉结论与反馈存在本机 Room 数据库，可导出为 JSON。")
+                PrivacyLine("百度定位增强是可选项；开启后设备与位置信息会发送到百度，关闭后完全离线。")
                 PrivacyLine("删除行程会级联删除它的事件、遥测与提醒记录；删除全部数据不可恢复。")
             }
         }
@@ -103,6 +104,7 @@ fun PrivacyScreen(
                 StorageRow("存", "行程起止、距离、1Hz 速度/加速度、事件与场景分段", palette.positive)
                 StorageRow("存", "单目估计的车距/时距、车道偏移、置信度与数据缺口", palette.positive)
                 StorageRow("存", "你对每张事件卡的反馈（说得对/太早/太吵/不合时宜/不准）", palette.positive)
+                StorageRow("可选", "百度定位增强开启时：设备与位置信息由百度 SDK 处理", palette.accent)
                 StorageRow("不存", "连续原始视频（除非你主动开启本地保存）", palette.negative)
                 StorageRow("不存", "麦克风音频、通讯录、照片、常去地点画像", palette.negative)
             }
@@ -151,9 +153,10 @@ fun PrivacyScreen(
                     Text("第一版的真实边界", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
                 }
                 Spacer(Modifier.height(10.dp))
-                PrivacyLine("场景由 IMU、定位与后摄离线推断，不依赖第三方地图 Key；匝道/路口识别会有误差。")
+                PrivacyLine("场景由 IMU、定位与后摄推断；百度定位只增强位置/路名，不依赖地图显示 Key；匝道/路口识别会有误差。")
                 PrivacyLine("单目测距是估计值，事件卡会标注「估计距离」；置信度低的事件只记录、不提醒。")
                 PrivacyLine("TFLite 车辆检测模型随 App 打包，不联网下载；不支持后摄的机型会降级为 IMU+定位。")
+                PrivacyLine("百度定位只用于增强位置与路名；关闭后场景仍由本地 HMM 推断，功能不中断。")
             }
         }
     }

@@ -65,6 +65,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepository.setEconomyMode(enabled) }
     }
 
+    fun setBaiduEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setBaiduEnabled(enabled) }
+    }
+
     fun deleteDemoData() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {

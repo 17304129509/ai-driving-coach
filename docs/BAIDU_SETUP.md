@@ -90,14 +90,20 @@ data class NavigationContext(
 
 接入步骤见 [ROADMAP.md](ROADMAP.md) §3。
 
-## 6. 隐私注意
+## 6. 当前接入状态
 
-当前 APK **没有 `INTERNET` 权限**。接入百度 SDK 时必须：
+- 已接入 **Baidu Location SDK 9.7.0**（Maven Central：`com.baidu.lbsyun:BaiduMapSDK_Location`）。
+- 已在 `AndroidManifest.xml` 声明：
+  - `INTERNET`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`、`CHANGE_WIFI_STATE`；
+  - 百度定位远程 service `com.baidu.location.f`；
+  - AK meta-data `com.baidu.lbsapi.API_KEY`（由 `local.properties` 的 `baidu.ak` 注入）。
+- 默认开启「百度定位增强」，可在 **设置 → 记录与性能** 关闭；关闭后完全离线。
+- 百度定位只提供位置/速度/路名/道路上下文；事件检测、场景 HMM、画像、时机、周报仍在端侧。
+- 当前未接百度 **导航 SDK**，因此限速、路口、匝道等导航数据仍由离线 HMM 推断；1.1 可补。
+- AK 校验失败 / 无网络 / 无对应 ABI 时，自动回退系统 GPS，不影响行程。
+- 隐私说明已更新：[PRIVACY.md](PRIVACY.md)。
 
-1. 在 `AndroidManifest.xml` 增加 `INTERNET`；
-2. 默认关闭在线增强，只在用户开启时初始化 SDK；
-3. 更新 [PRIVACY.md](PRIVACY.md)、隐私页、应用商店数据安全表单；
-4. 说明百度 SDK 会处理设备/位置信息，并给出关闭方式。
+> 百度 SDK 会处理设备与位置信息；应用商店的数据安全表单需要勾选“位置信息”，隐私政策需要链接百度地图开放平台隐私条款。
 
 ## 7. 验证签名（可复现）
 

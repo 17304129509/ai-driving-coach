@@ -29,6 +29,7 @@ class SettingsRepository(
         val onboarding = booleanPreferencesKey("onboarding_done")
         val demo = booleanPreferencesKey("show_demo_data")
         val demoSeeded = booleanPreferencesKey("demo_seeded")
+        val baidu = booleanPreferencesKey("baidu_enabled")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data
@@ -48,6 +49,7 @@ class SettingsRepository(
                 onboardingDone = preferences[Keys.onboarding] ?: false,
                 showDemoData = preferences[Keys.demo] ?: true,
                 demoSeeded = preferences[Keys.demoSeeded] ?: false,
+                baiduEnabled = preferences[Keys.baidu] ?: true,
             )
         }
 
@@ -85,5 +87,9 @@ class SettingsRepository(
 
     suspend fun setDemoSeeded(seeded: Boolean) {
         context.settingsDataStore.edit { it[Keys.demoSeeded] = seeded }
+    }
+
+    suspend fun setBaiduEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.baidu] = enabled }
     }
 }

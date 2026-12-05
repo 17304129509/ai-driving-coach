@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- The app itself uses HTTPS only. The Baidu Location SDK may use HTTP-based
+         DNS/bootstrap endpoints on some networks, so allow cleartext only for its
+         domains; everything else stays TLS-only. -->
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">baidu.com</domain>
+        <domain includeSubdomains="true">bdstatic.com</domain>
+        <domain includeSubdomains="true">bdhttpdns.com</domain>
+        <domain includeSubdomains="true">bcebos.com</domain>
+    </domain-config>
+</network-security-config>

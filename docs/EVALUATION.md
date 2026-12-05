@@ -4,7 +4,7 @@
 
 | 方案书要求 | 实现 | 证据 |
 |---|---|---|
-| 后摄 + IMU + 导航的事件检测 | CameraX 5fps + 50Hz IMU + GPS；离线场景 HMM；导航 Adapter 预留 | `TripRecorderService`、`VehicleProjector`、`EventDetector`、`SceneHmm` |
+| 后摄 + IMU + 导航的事件检测 | CameraX 5fps + 50Hz IMU + GPS + 百度定位（可关）；离线场景 HMM；导航 SDK 1.1 | `TripRecorderService`、`VehicleProjector`、`EventDetector`、`SceneHmm`、`BaiduLocationProvider` |
 | 跟车过近/匝道并线一个场景 | 跟车 THW、前车测距、TTC；匝道场景 HMM；语音/震动 | `EventDetector`、`LeadVehicleTracker`、`TimingEngine` |
 | 驾驶行为画像 v1 | 频率、触发、基线、强度、置信度、趋势、习惯卡 | `HabitProfiler`、`HabitsScreen` |
 | 时机引擎 v1 | L0–L4；now/prepare/defer/silent；安全内核；接受度 | `TimingEngine`、`AcceptanceModel`、10 项测试 |
@@ -38,7 +38,7 @@
 
 | 方案书要求 | 交付 |
 |---|---|
-| 可运行 Android 原型 | `app-debug.apk`（约 55MB） |
+| 可运行 Android 原型 | `app-release.apk`（约 50.8MB）/ `app-debug.apk`（约 58.4MB） |
 | 项目计划书 | 原始 docx + 本仓库 README |
 | 设计及创新性分析报告 | `docs/DESIGN.md`、`docs/ARCHITECTURE.md`、`docs/ALGORITHMS.md` |
 | 技术研究报告 | `docs/ALGORITHMS.md`、`docs/TESTING.md` |
@@ -49,8 +49,8 @@
 
 | 赛题要求 | 实现 |
 |---|---|
-| 情境理解 | 后摄 + IMU + GPS + 场景 HMM；导航 Adapter 预留 |
-| 连接服务 | 第一版本地；导航/天气/日历为后续 |
+| 情境理解 | 后摄 + IMU + GPS + 百度定位 + 场景 HMM；导航 SDK 1.1 |
+| 连接服务 | 端侧为主 + 可选百度定位；导航/天气/日历为后续 |
 | 跨设备 | 手机 + 系统 TTS（耳机自动路由）；车机 P2 |
 | 减少操作负担 | 行车中不看屏幕；自动识别行程；语音/震动；长按结束 |
 | 完整流程 | 出发前（后续自评）→ 行车提醒 → 停车事件卡 → 周报 |
@@ -64,14 +64,15 @@
 4. **接受度 Beta 后验**：四键反馈真实改变下一次时机；
 5. **事件解释器**：四段式、具体数字、只给一个动作、低置信度明说；
 6. **无车演示**：合成驾驶 + 6× 回放 + 录屏，评审可复现；
-7. **可验证性**：47 个单元测试 + 4 个 Room 仪器测试 + 1 个 UI 冒烟测试。
+7. **可验证性**：47 个单元测试 + 4 个 Room 仪器测试 + 1 个 UI 冒烟测试；
+8. **百度定位已接入**：Location SDK 9.7.0，AK 已配置，设置可关，失败回退系统 GPS。
 
 ## 7. 尚未完成 / 需要团队
 
 - 15–20 份访谈、统一路线竞品对比表（W1）；
 - 5–8 人 × 2 周 baseline/adaptive（W5–W6）；
 - 真车标定（相机 FOV、阈值、掉电/温度）；
-- 百度/高德 Key、包名/SHA1、隐私合规更新；
+- 百度导航 SDK、高德 Adapter、真车标定；百度 Key/SHA1 与定位 SDK 已完成；
 - 参赛文档的学校/姓名匿名化与最终排版；
 - 90 秒视频的旁白/字幕（当前 demo.mp4 无旁白）。
 

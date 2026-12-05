@@ -4,7 +4,7 @@
 
 驭见是一个面向年轻驾驶人的 **Android 驾驶习惯教练**。它不控制车，也不做导航：用手机后摄看路、IMU 看车、定位看场景，判断一次急刹是路口预防性减速、匝道并线还是危险操作；再把重复出现的行为整理成习惯画像，在合适的时间用一句话或一次轻震提醒，并在停车后用事件卡与周报证明有没有变好。
 
-**第一版只做 Android，完全本地推理，无网络权限。**
+**第一版只做 Android。相机/IMU/事件/画像/时机/周报都在端侧完成；百度定位增强默认开启，可一键关闭，关闭后完全离线。**
 
 ![首页](docs/screenshots/03-home.png)
 
@@ -57,7 +57,7 @@
 | 时机引擎 | 安全内核 + 接受度效用模型；now / prepare / defer / silent，L0–L4 |
 | 事件卡 | 发生了什么 / 为什么 / 你做了什么 / 下次怎么做，四键反馈 |
 | 周报 | 一个习惯、一次成功、下周一个 if-then；不排名、不羞辱 |
-| 隐私 | 原始视频默认不落盘；无 INTERNET 权限；可导出、可删除 |
+| 隐私 | 原始视频默认不落盘；百度定位增强可关闭；可导出、可删除 |
 | 无车演示 | 合成驾驶数据 + 6× 回放，走同一套分析内核 |
 
 ## 截图与演示
@@ -95,8 +95,8 @@ flowchart LR
         PROFILE --> ROOM
         REPORT --> ROOM
     end
-    subgraph Optional["可选（第一版未启用）"]
-        MAP["百度/高德导航上下文"] -.-> SCENE
+    subgraph Optional["可选：百度定位增强"]
+        MAP["百度 Location SDK<br/>位置 / 路名 / 道路上下文"] -.-> SCENE
     end
 ```
 
@@ -170,17 +170,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 首次启动会请求定位、相机、通知权限。拒绝相机仍可记录，但事件解释会明确降级。
 
-### 百度地图 Key（可选）
+### 百度定位增强
 
-方案书里预留了导航上下文。第一版为保证「无 Key 也能完整演示」，默认使用离线场景推断，**没有把百度 SDK 作为硬依赖**。
+百度 Location SDK 已接入，AK 通过 `local.properties` 的 `baidu.ak` 注入，**不会提交到仓库**。
 
-如果后续接入：
-
-1. 在 `local.properties` 写入 `baidu.ak=你的Key`；
-2. 按 [docs/ROADMAP.md](docs/ROADMAP.md) 的 Adapter 说明接入百度定位/导航 SDK；
-3. 将 `NavigationContext(roadClass/isRamp/isIntersection/speedLimit/congestion, source=BAIDU)` 注入 `SceneEngine`。
-
-`SceneEngine` 已支持上下文覆盖与来源标注，主链路无需改动。
+- 默认开启，可在设置 → 记录与性能 → 百度定位增强关闭；
+- 关闭后完全离线，系统 GPS + 离线场景 HMM 照常工作；
+- 目前使用百度定位提升位置、速度、路名与道路上下文；百度导航 SDK 的限速/路口/匝道路型可作为 1.1 增强；
+- AK 校验失败、无网络、无对应 ABI 时自动回退系统 GPS，不阻塞行程；
+- 隐私说明见 [docs/PRIVACY.md](docs/PRIVACY.md)，AK 申请见 [docs/BAIDU_SETUP.md](docs/BAIDU_SETUP.md)。
 
 ## 使用方式
 
@@ -220,7 +218,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - **没有真车路测**：算法在合成数据 + 模拟器上验证；真实道路阈值需要上车标定（见 `docs/TESTING.md` 的真机清单）。
 - **单目测距是估计值**：事件卡会写「约 X 米」「估计距离」，并给视觉置信度；低置信度事件只记录、不提醒。
 - **场景是离线推断**：没有地图 Key 时，匝道/路口识别会有误差，界面会标注「路型未知」。
-- **百度/高德未接入**：Adapter 已预留，第一版刻意不引入网络权限；AK 申请所需的包名/SHA1 已备好（见 `docs/BAIDU_SETUP.md`），拿到 AK 后即可接 1.1。
+- **百度定位已接入，导航 SDK 未接入**：位置/路名/道路上下文已接；限速、路口、匝道等导航 SDK 数据留到 1.1。AK 申请材料见 `docs/BAIDU_SETUP.md`。
+- **高德未接入**：Adapter 预留。
 - **MuMu 模拟器状态栏图标**：框架层已确认 `LIGHT_STATUS_BARS` 生效，MuMu 覆盖层仍显示白色图标；真机不受影响。
 - **视频录制**：代码支持 CameraX VideoCapture，视频默认关闭；模拟器上未做稳定性验证。
 
@@ -228,8 +227,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | 文件 | 说明 |
 |---|---|
-| [`dist/yujian-1.0.0-release.apk`](dist/yujian-1.0.0-release.apk) | **推荐**：已签名的 Release APK（47,677,764 bytes，版本 1.0.0） |
-| [`dist/yujian-1.0.0-debug.apk`](dist/yujian-1.0.0-debug.apk) | Debug APK（55,093,592 bytes，版本 1.0.0-dev） |
+| [`dist/yujian-1.0.0-release.apk`](dist/yujian-1.0.0-release.apk) | **推荐**：已签名的 Release APK（50,808,207 bytes，版本 1.0.0） |
+| [`dist/yujian-1.0.0-debug.apk`](dist/yujian-1.0.0-debug.apk) | Debug APK（58,400,840 bytes，版本 1.0.0-dev） |
 | [`docs/demo.mp4`](docs/demo.mp4) | 56 秒 6× 回放演示 |
 | [`docs/screenshots`](docs/screenshots) | 22 张最终截图 |
 | 源码 | 本仓库 |
@@ -237,8 +236,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 APK SHA-256：
 
 ```text
-Release: 38771C2C8508A5552602B52920F0A69BC9A291648FDACE068285A175DF3F64C8
-Debug  : EBD69D275C75957271314432E1EEE507062AF28C5100CA3E510DCF05629ABF8E
+Release: 8B5E542881115B95DCA0694D6A536E130AADC0CA9CBC3242C11EC0336C4F1552
+Debug  : E8ED7F0FFAA46D964901291C02340EDE61E1396F2C96EC462AA30F26C089E087
 ```
 
 > Release 包使用项目专用 `keystore/yujian-release.jks` 签名（本地文件，不入库）。请备份 keystore 和密码；丢失后无法用同一 SHA1 更新已上架应用。签名信息见 [docs/BAIDU_SETUP.md](docs/BAIDU_SETUP.md)。

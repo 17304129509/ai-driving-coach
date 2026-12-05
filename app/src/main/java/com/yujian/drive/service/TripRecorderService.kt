@@ -19,17 +19,20 @@ import androidx.lifecycle.LifecycleService
 import com.yujian.core.data.settings.AppSettings
 import com.yujian.core.domain.model.AttitudeSample
 import com.yujian.core.domain.model.LocationSample
+import com.yujian.core.domain.model.NavigationContext
 import com.yujian.core.domain.model.PromptChannel
 import com.yujian.core.domain.model.PromptRecord
 import com.yujian.core.domain.model.QuietMode
 import com.yujian.core.domain.model.TripSource
 import com.yujian.core.domain.pipeline.LiveSessionSettings
 import com.yujian.core.domain.pipeline.LiveTripEngine
+import com.yujian.drive.BuildConfig
 import com.yujian.drive.MainActivity
 import com.yujian.drive.R
 import com.yujian.drive.YujianApplication
 import com.yujian.drive.camera.CameraAnalyser
 import com.yujian.drive.session.SessionPhase
+import com.yujian.drive.sensors.BaiduLocationProvider
 import com.yujian.drive.sensors.LocationCollector
 import com.yujian.drive.sensors.SensorCollector
 import java.util.Locale
@@ -52,6 +55,7 @@ class TripRecorderService : LifecycleService() {
     private var engine: LiveTripEngine? = null
     private var sensors: SensorCollector? = null
     private var locations: LocationCollector? = null
+    private var baiduLocation: BaiduLocationProvider? = null
     private var camera: CameraAnalyser? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -59,7 +63,13 @@ class TripRecorderService : LifecycleService() {
     private var latestAttitude: AttitudeSample? = null
 
     @Volatile
-    private var latestLocation: LocationSample? = null
+    private var latestSystemLocation: LocationSample? = null
+
+    @Volatile
+    private var latestBaiduLocation: LocationSample? = null
+
+    @Volatile
+    private var latestBaiduNavigation: NavigationContext? = null
 
     private var startedAtMillis = 0L
     private var recording = false
@@ -95,6 +105,7 @@ class TripRecorderService : LifecycleService() {
             hapticsEnabled = intent.getBooleanExtra(EXTRA_HAPTICS, true),
             videoEnabled = intent.getBooleanExtra(EXTRA_VIDEO, false),
             economyMode = intent.getBooleanExtra(EXTRA_ECONOMY, false),
+            baiduEnabled = intent.getBooleanExtra(EXTRA_BAIDU, true),
         )
         if (!hasLocationPermission() && !hasCameraPermission()) {
             container.sessionStore.fail("没有定位或相机权限，无法开始记录。")
@@ -132,7 +143,12 @@ class TripRecorderService : LifecycleService() {
         sensors = SensorCollector(
             context = this,
             onImu = { imu ->
-                engine?.onSample(imu, latestAttitude, latestLocation)?.let { result ->
+                engine?.onSample(
+                    imu = imu,
+                    attitude = latestAttitude,
+                    location = currentLocation(imu.timestampMillis),
+                    navigation = currentNavigation(imu.timestampMillis),
+                )?.let { result ->
                     result.newPrompts.forEach { prompt -> dispatchPrompt(prompt) }
                     updateSnapshot(false)
                 }
@@ -141,8 +157,18 @@ class TripRecorderService : LifecycleService() {
         ).also { it.start() }
 
         locations = LocationCollector(this) { location ->
-            latestLocation = location
+            latestSystemLocation = location
         }.also { it.start() }
+
+        if (settings.baiduEnabled && BuildConfig.BAIDU_AK.isNotBlank() && hasLocationPermission()) {
+            baiduLocation = BaiduLocationProvider(
+                context = this,
+                ak = BuildConfig.BAIDU_AK,
+                onLocation = { location -> latestBaiduLocation = location },
+                onNavigation = { navigation -> latestBaiduNavigation = navigation },
+                onStatus = { status -> container.sessionStore.message.value = status },
+            ).also { it.start() }
+        }
 
         if (usesCamera) {
             camera = CameraAnalyser(
@@ -171,6 +197,8 @@ class TripRecorderService : LifecycleService() {
         camera = null
         locations?.stop()
         locations = null
+        baiduLocation?.stop()
+        baiduLocation = null
         sensors?.stop()
         sensors = null
         releaseWakeLock()
@@ -358,6 +386,17 @@ class TripRecorderService : LifecycleService() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun currentLocation(nowMillis: Long): LocationSample? {
+        val baidu = latestBaiduLocation
+        if (baidu != null && nowMillis - baidu.timestampMillis < 3_000L) return baidu
+        return latestSystemLocation
+    }
+
+    private fun currentNavigation(nowMillis: Long): NavigationContext? {
+        val navigation = latestBaiduNavigation ?: return null
+        return if (nowMillis - navigation.timestampMillis < 5_000L) navigation else null
+    }
+
     override fun onDestroy() {
         // If the system tears the service down while a trip is open, salvage what we
         // have instead of silently losing the drive.
@@ -366,6 +405,7 @@ class TripRecorderService : LifecycleService() {
         }
         camera?.stop()
         locations?.stop()
+        baiduLocation?.stop()
         sensors?.stop()
         releaseWakeLock()
         super.onDestroy()
@@ -379,6 +419,7 @@ class TripRecorderService : LifecycleService() {
         const val EXTRA_HAPTICS = "haptics"
         const val EXTRA_VIDEO = "video"
         const val EXTRA_ECONOMY = "economy"
+        const val EXTRA_BAIDU = "baidu"
         const val EXTRA_TRIP_ID = "trip_id"
 
         private const val CHANNEL_RECORDING = "trip_recording"

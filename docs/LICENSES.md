@@ -13,6 +13,7 @@
 | Kotlinx Serialization | JSON 导出/周报持久化 | Apache-2.0 |
 | TensorFlow Lite Task Library (Vision) | 端侧目标检测 | Apache-2.0 |
 | TensorFlow Lite | 推理运行时 | Apache-2.0 |
+| BaiduMapSDK_Location 9.7.0 | 可选定位增强 | Apache-2.0（Maven POM） |
 | EfficientDet-Lite0 (COCO, metadata) | 前车检测模型 | Apache-2.0（模型卡） |
 | JUnit 4 | 单元测试 | EPL-1.0 |
 | AndroidX Test / Espresso / Compose UI Test | 仪器测试 | Apache-2.0 |
@@ -40,4 +41,4 @@
 
 ## 声明
 
-本项目为参赛原型，不用于商业运营。若后续接入百度/高德地图、云端服务或第三方模型，需要在此文件与隐私政策中补充相应许可与数据处理说明。
+百度 Location SDK 已接入，仅用于可关闭的定位增强；其数据处理说明见 [PRIVACY.md](PRIVACY.md)。本项目为参赛原型，不用于商业运营。若后续接入百度导航 SDK、高德、云端服务或第三方模型，需要在此文件与隐私政策中补充相应许可与数据处理说明。

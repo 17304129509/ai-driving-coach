@@ -32,6 +32,7 @@ class TripCoordinator(
             putExtra(TripRecorderService.EXTRA_HAPTICS, settings.hapticsEnabled)
             putExtra(TripRecorderService.EXTRA_VIDEO, settings.videoEnabled)
             putExtra(TripRecorderService.EXTRA_ECONOMY, settings.economyMode)
+            putExtra(TripRecorderService.EXTRA_BAIDU, settings.baiduEnabled)
         }
         return runCatching {
             startForegroundService(context, intent)

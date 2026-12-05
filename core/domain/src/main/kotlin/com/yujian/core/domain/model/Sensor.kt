@@ -43,6 +43,7 @@ enum class LocationProvider {
     GPS,
     NETWORK,
     FUSED,
+    BAIDU,
     SIMULATED,
     UNKNOWN,
 }

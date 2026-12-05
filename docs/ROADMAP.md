@@ -5,7 +5,7 @@
 | 版本 | 内容 | 状态 |
 |---|---|---|
 | 1.0 Android | 行程采集、事件、场景、画像、时机、事件卡、反馈、周报、本地数据、模拟演示 | **已交付** |
-| 1.1 | 真车标定、百度/高德 Adapter、驾驶员状态自评、耳机语音 | 计划 |
+| 1.1 | 真车标定、百度导航 SDK（限速/路型）、高德 Adapter、驾驶员状态自评、耳机语音 | 计划 |
 | 1.2 | 视频、习惯卡 if-then 提醒、教练人格、更多场景 | 计划 |
 | 2.0 | 云端可选同步、长期趋势、保险/驾培合作 | 远期 |
 
@@ -27,6 +27,7 @@
 | 方案书 P1 | 当前 | 下一步 |
 |---|---|---|
 | 状态估计（行为+自评） | 领域模型与时机引擎已支持 `DriverStateEstimate`；UI 未接自评 | 出发前一键「累/烦/还好」，停车后一句备注 |
+| 百度定位 | 已接入 Location SDK 9.7.0：位置/速度/路名/道路上下文，设置可关 | 接导航 SDK 补限速/路口/匝道 |
 | 习惯卡 | 已实现（触发、旧 routine、替换、if-then、练习） | 增加「本周练习」打卡 |
 | if-then 计划 | 周报与习惯卡已生成 | 行车中按 if-then 触发一次轻震 |
 | 耳机语音 | 系统 TTS 自动走当前音频路由 | 显式蓝牙/耳机路由与音量策略 |
@@ -36,40 +37,31 @@
 
 - 微课；成长地图；社交/挑战；多城市场景；车机蓝牙。
 
-## 3. 百度/高德导航接入
+## 3. 百度接入现状与导航增强
 
-第一版刻意不做硬依赖：没有 Key、没有网络也能完整演示。`SceneEngine` 已支持 `NavigationContext` 覆盖。
+第一版已接 **百度 Location SDK 9.7.0**（位置/速度/路名/道路上下文），AK 已配置，设置里可关闭；没有 Key/网络时仍能完整演示。`SceneEngine` 支持 `NavigationContext` 覆盖。
 
-### 3.1 百度定位/导航 Adapter
+### 3.1 已完成：百度 Location SDK
 
-1. **准备**
-   - 在百度控制台注册包名 `com.yujian.drive` 与调试/发布 SHA1；
-   - 下载定位 SDK / 导航 SDK AAR，放入 `app/libs/`；
-   - `local.properties` 写入 `baidu.ak=...`；
-   - 新增 `INTERNET` 权限（并同步隐私页与隐私文档）。
-2. **实现 `NavigationContextSource`**
-   ```kotlin
-   interface NavigationContextSource {
-       fun start()
-       fun stop()
-       fun latest(): NavigationContext?
-   }
-   ```
-   - `BaiduLocationSource`：`LocationClient` → `BDLocation` → 速度/方位/道路名/精度；
-   - `BaiduNaviSource`：导航 SDK 的 `NaviGuide` → 路型、限速、路口、匝道、拥堵。
-3. **注入 `SceneEngine`**
-   - `LiveTripEngine`/`TripAnalyzer` 在每次 `add()` 时传入 `latest()`；
-   - `SceneEngine.applyNavigation()` 已处理覆盖、置信度提升、限速/拥堵透传、`source=BAIDU`。
-4. **降级**
-   - Key 无效 / 无网络 / SDK 初始化失败 → 自动回到离线 HMM，并在设置里显示「在线增强：未启用」。
-5. **隐私**
-   - 增加开关，默认关闭；
-   - 只在开启时初始化 SDK；
-   - 更新 `PRIVACY.md` 与商店数据安全表单。
+- 依赖：`com.baidu.lbsyun:BaiduMapSDK_Location:9.7.0`（Maven Central，含 arm64-v8a / armeabi-v7a / x86 / x86_64）；
+- AK 通过 `local.properties` 的 `baidu.ak` 注入 BuildConfig 与 manifest meta-data；
+- `BaiduLocationProvider`：`setAgreePrivacy(true)` → `LocationClient` → 1Hz `BDLocation`；
+- 输出 `LocationSample(provider=BAIDU)` 与 `NavigationContext(source=BAIDU)`；
+- 道路名启发式：高速/高架/快速/环线 → HIGHWAY；匝道/引桥 → RAMP；路口/交叉/红绿灯 → INTERSECTION；
+- 设置 → 记录与性能 → 百度定位增强，可关闭；
+- 失败自动回退系统 GPS。
 
-### 3.2 高德
+### 3.2 待做：百度导航 SDK（1.1 增强）
 
-同 Adapter；高德的限速/路口/拥堵数据在导航 SDK 中更完整，优先度高于百度定位。
+1. 加载导航 SDK，使用 `NaviGuide` 提供路型、限速、路口、匝道、拥堵；
+2. 实现 `NavigationContextSource.latest()`，与 `BaiduLocationProvider` 合并；
+3. 通过 `LiveTripEngine.onSample(..., navigation)` 注入；`SceneEngine.applyNavigation()` 已支持；
+4. 无导航授权/无路线时回退定位+离线 HMM；
+5. 更新隐私页与商店数据安全表单。
+
+### 3.3 高德
+
+同 Adapter；高德的限速/路口/拥堵数据在导航 SDK 中更完整，可作为 1.2 备选。
 
 ## 4. 真车标定计划
 
@@ -129,10 +121,10 @@
 
 ## 7. 下一迭代（建议 4 周）
 
-### W1：真车标定 + 百度 Adapter
+### W1：真车标定 + 百度导航增强
 
 - 完成 2 台设备、1 台车的相机/阈值标定；
-- 百度定位 Adapter 接入，默认关闭；
+- 百度定位已接入；补百度导航 SDK 的限速/路口/匝道路型；
 - 真机 30 分钟掉电/温度测试。
 
 ### W2：状态与时机
@@ -158,7 +150,7 @@
 | 风险 | 影响 | 对策 |
 |---|---|---|
 | 真车误报高 | 用户关闭 | 保守阈值 + 场景过滤 + 置信度 + 先只做 1–2 个高置信事件 |
-| 百度 Key/SHA1 不匹配 | 在线增强不可用 | 默认离线，Adapter 失败自动降级 |
+| 百度 Key/SHA1 不匹配 | 在线增强不可用 | 自动回退系统 GPS；设置可关；不阻塞主链路 |
 | 手机发热/掉电 | 不愿日常用 | 5fps + 隔帧检测 + 省电模式 + 真车实测 |
 | 小样本 | 结论不稳 | 初赛看趋势，不做显著性；区域赛三组对照 |
 | 范围膨胀 | 交付延期 | 每周五砍需求；P0 没跑通不做 P1/P2 |

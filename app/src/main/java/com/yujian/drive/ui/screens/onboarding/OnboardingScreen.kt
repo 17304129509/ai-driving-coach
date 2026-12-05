@@ -236,7 +236,7 @@ private fun WelcomePage() {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("默认安静", color = palette.positive, background = palette.positiveSoft)
             Pill("一次一个习惯", color = palette.accent, background = palette.accentSoft)
-            Pill("本地处理", color = palette.textSecondary, background = palette.surfaceElevated)
+            Pill("默认本地", color = palette.textSecondary, background = palette.surfaceElevated)
         }
     }
 }
@@ -262,7 +262,7 @@ private fun MethodPage() {
         listOf(
             Triple("01", "后摄看路", "车道线、前车距离、跟车时距。单目测距会标注误差，不假装精确。"),
             Triple("02", "IMU 看车", "50Hz 加速度与陀螺仪，自动学习手机安装方向，不要求固定支架。"),
-            Triple("03", "场景做解释", "匝道、路口、拥堵、高速、夜间；离线推断，不依赖地图 Key。"),
+            Triple("03", "场景做解释", "匝道、路口、拥堵、高速、夜间；场景在本地推断，百度定位只增强位置与路名。"),
         ).forEach { (number, title, body) ->
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(
@@ -318,13 +318,13 @@ private fun PrivacyPage(
             color = palette.textPrimary,
         )
         Text(
-            text = "原始视频默认不上传，分析在手机上完成。事件、行程和反馈都存在本地；你可以导出、删除，或关掉任何一项权限。",
+            text = "原始视频默认不上传，分析在手机上完成。事件、行程和反馈都存在本地；百度定位增强开启时会联网，可随时在设置里关闭。",
             style = MaterialTheme.typography.bodyLarge,
             color = palette.textSecondary,
         )
         listOf(
             "后摄：只在记录行程时分析，不保存连续视频（除非你主动开启）",
-            "定位：用于距离、速度与场景推断，不绘制你的常去地点",
+            "定位：用于距离、速度与场景推断；百度增强会向百度发送设备与位置信息",
             "通知：只用于前台记录状态和行程完成提醒",
         ).forEach { line ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -356,7 +356,7 @@ private fun PrivacyPage(
                 ),
             )
             Text(
-                text = "我同意在本机处理行程数据，并理解驭见只是辅助，不替代我的注意力与判断。",
+                text = "我同意在本机处理行程数据；如开启百度定位增强，同意百度处理设备与位置信息。我理解驭见只是辅助，不替代我的注意力与判断。",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary,
             )
