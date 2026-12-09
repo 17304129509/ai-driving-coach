@@ -1,5 +1,9 @@
 package com.yujian.core.domain.pipeline
 
+import com.yujian.core.domain.replay.GapObservation
+import com.yujian.core.domain.replay.GapOutcome
+import com.yujian.core.domain.replay.GapRule
+
 import com.yujian.core.domain.detect.EventDetector
 import com.yujian.core.domain.explain.EventExplainer
 import com.yujian.core.domain.explain.ExplanationContext
@@ -155,7 +159,8 @@ class LiveTripEngine(
     fun onVision(sample: VisionSample) {
         if (!active) return
         latestVision = sample
-        visionHistory += sample
+        visionHistory += if (settings.source == TripSource.REAL)
+            checkNotNull(checkedLiveVision(sample, sample.timestampMillis)) else sample
         visionCount++
     }
 
@@ -178,7 +183,8 @@ class LiveTripEngine(
             lastLocationTimestamp = location.timestampMillis
         }
 
-        val vision = latestVision?.takeIf { imu.timestampMillis - it.timestampMillis <= 2_000L }
+        val freshVision = latestVision?.takeIf { imu.timestampMillis - it.timestampMillis in 0..2_000L }
+        val vision = if (settings.source == TripSource.REAL) checkedLiveVision(freshVision, imu.timestampMillis) else freshVision
         val vehicle = projector.process(imu, attitude, location)
         maxSpeedMps = max(maxSpeedMps, vehicle.speedMps)
         if (navigation != null && navigation.timestampMillis != lastNavigationTimestamp) {
@@ -221,6 +227,21 @@ class LiveTripEngine(
     }
 
     fun currentSpeedMps(): Double = projector.currentSpeedMps()
+
+    private fun checkedLiveVision(vision: VisionSample?, timestamp: Long): VisionSample? {
+        val lead = vision?.lead ?: return vision
+        val quality = lead.gapQuality ?: return vision.copy(lead = null)
+        val offset = timestamp - lead.timestampMillis
+        if (offset !in 0..liveGapRule.maxOffsetMs) return vision.copy(lead = null)
+        val checked = liveGapRule.assess(GapObservation(
+            true, quality.sameLaneConfirmed, quality.speedMps, lead.distanceMeters,
+            "同步车速", "标定车距", quality.timeOffsetMs, quality.speedErrorMps, quality.distanceErrorMeters, 0,
+        ))
+        return if (checked.outcome == GapOutcome.REVIEW) vision.copy(lead = null)
+        else vision.copy(lead = lead.copy(timeHeadwaySeconds = checked.headway, timeToCollisionSeconds = null))
+    }
+
+    private val liveGapRule = GapRule(minDurationMs = 0)
 
     @Synchronized
     fun snapshot(): LiveTripSnapshot {
@@ -317,6 +338,7 @@ class LiveTripEngine(
 
     private fun decideAndPrompt(risk: ActiveRisk, nowMillis: Long): PromptRecord? {
         if (!active) return null
+        if (settings.source == TripSource.REAL && risk.type != EventType.TAILGATING) return null
         val scene = risk.scene
         val workload = workload(risk)
         val decision = timingEngine.decide(

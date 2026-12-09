@@ -47,9 +47,19 @@ class TripDetailViewModel(private val container: AppContainer) : ViewModel() {
 
     fun submitFeedback(eventId: String, verdict: FeedbackVerdict) {
         val tripId = _state.value.trip?.id ?: return
+        if (_state.value.isLoading) return
+        _state.update { it.copy(isLoading = true) }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                container.tripRepository.submitEventFeedback(eventId, verdict)
+            val updated = try {
+                withContext(Dispatchers.IO) {
+                    container.tripRepository.submitEventFeedback(eventId, verdict)
+                    container.tripRepository.getTripWithPrompts(tripId)
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _state.update { it.copy(isLoading = false, message = "反馈保存失败，请重试。") }
+                return@launch
             }
             val message = when (verdict) {
                 FeedbackVerdict.RIGHT -> "已记录：说得对"
@@ -57,10 +67,11 @@ class TripDetailViewModel(private val container: AppContainer) : ViewModel() {
                 FeedbackVerdict.TOO_NOISY -> "已记录：下次更安静"
                 FeedbackVerdict.BAD_TIMING -> "已记录：换个时机"
                 FeedbackVerdict.WRONG_EVENT -> "已标记为不准，这个习惯不会计入画像"
+                FeedbackVerdict.WRONG_LEAD, FeedbackVerdict.WRONG_GAP -> "已保存：${verdict.labelZh}"
             }
-            loadedId = null
-            load(tripId)
-            _state.update { it.copy(message = message) }
+            _state.update {
+                it.copy(trip = updated?.first, prompts = updated?.second.orEmpty(), isLoading = false, message = message)
+            }
         }
     }
 

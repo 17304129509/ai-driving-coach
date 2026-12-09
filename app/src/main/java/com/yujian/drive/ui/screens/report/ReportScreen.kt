@@ -1,5 +1,10 @@
 package com.yujian.drive.ui.screens.report
 
+import androidx.compose.runtime.LaunchedEffect
+import com.yujian.core.domain.model.TripSource
+import com.yujian.drive.ui.components.ReplayStats
+import com.yujian.drive.ui.components.StatsSources
+
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,6 +75,8 @@ fun ReportScreen(container: AppContainer) {
     val state by vm.state.collectAsStateWithLifecycle()
     val palette = LocalYujianPalette.current
     val context = LocalContext.current
+    val replay = state.replay
+    LaunchedEffect(Unit) { vm.refresh() }
 
     LazyColumn(
         modifier = Modifier
@@ -107,7 +114,11 @@ fun ReportScreen(container: AppContainer) {
             }
         }
 
-        if (state.isLoading && state.report == null) {
+        item { StatsSources(state.source ?: TripSource.REAL, vm::refresh) }
+
+        if (replay != null) {
+            item { ReplayStats(replay) }
+        } else if (state.isLoading && state.report == null) {
             item {
                 Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = palette.accent)
@@ -118,7 +129,7 @@ fun ReportScreen(container: AppContainer) {
             if (report == null) {
                 item {
                     YujianCard {
-                        Text("还没有周报。先完成一段行程，我们会从第一周开始记录。", color = palette.textSecondary)
+                        Text(state.error ?: "还没有周报。先完成一段行程，我们会从第一周开始记录。", color = palette.textSecondary)
                     }
                 }
             } else {

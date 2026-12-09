@@ -6,8 +6,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.yujian.core.domain.model.WeeklyReport
+import com.yujian.core.domain.model.TripSource
+import com.yujian.core.data.repository.ReplaySummary
 import com.yujian.drive.data.AppContainer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,35 +24,40 @@ data class ReportUiState(
     val history: List<WeeklyReport> = emptyList(),
     val isLoading: Boolean = true,
     val error: String? = null,
+    val source: TripSource? = null,
+    val replay: ReplaySummary? = null,
 )
 
 class ReportViewModel(private val container: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(ReportUiState())
     val state: StateFlow<ReportUiState> = _state.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            container.reportRepository.observeRecent(8).collect { reports ->
-                _state.update { it.copy(history = reports, report = it.report ?: reports.firstOrNull()) }
-            }
-        }
-        refresh()
-    }
+    private var loading: Job? = null
 
     fun select(report: WeeklyReport) {
         _state.update { it.copy(report = report) }
     }
 
-    fun refresh() {
-        viewModelScope.launch {
-            _state.update { it.copy(isLoading = true, error = null) }
+    fun refresh(requested: TripSource? = _state.value.source) {
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            _state.value = ReportUiState(source = requested)
             runCatching {
                 withContext(Dispatchers.IO) {
-                    container.reportRepository.generate(System.currentTimeMillis())
+                    val source = requested ?: container.tripRepository.defaultStatsSource()
+                    val now = System.currentTimeMillis()
+                    if (source == TripSource.PUBLIC_REPLAY) {
+                        ReportUiState(source = source, replay = container.reportRepository.publicReplaySummary(now), isLoading = false)
+                    } else {
+                        val report = container.reportRepository.generate(now, source)
+                        ReportUiState(report = report, history = listOf(report) + container.reportRepository.history(source, now),
+                            source = source, isLoading = false)
+                    }
                 }
-            }.onSuccess { report ->
-                _state.update { it.copy(report = report, isLoading = false) }
+            }.onSuccess { result ->
+                _state.value = result
             }.onFailure { error ->
+                if (error is CancellationException) throw error
                 _state.update {
                     it.copy(
                         isLoading = false,

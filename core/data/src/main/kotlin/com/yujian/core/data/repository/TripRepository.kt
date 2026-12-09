@@ -10,6 +10,7 @@ import com.yujian.core.data.db.PromptEntity
 import com.yujian.core.data.db.TripDao
 import com.yujian.core.data.db.TripEntity
 import com.yujian.core.data.db.TripWithDetails
+import com.yujian.core.data.replay.readRoadReplay
 import com.yujian.core.domain.model.AnalyzedTrip
 import com.yujian.core.domain.model.DrivingEvent
 import com.yujian.core.domain.model.FeedbackVerdict
@@ -25,6 +26,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import java.io.InputStream
 
 data class TripSummary(
     val id: String,
@@ -73,6 +75,18 @@ class TripRepository(
 
     suspend fun getDemoTrips(): List<AnalyzedTrip> = dao.loadTripsBySource("DEMO").map { it.toDomain() }
 
+    suspend fun defaultStatsSource(): TripSource =
+        if (dao.hasSource(TripSource.REAL.name) || !dao.hasSource(TripSource.DEMO.name)) TripSource.REAL
+        else TripSource.DEMO
+
+    suspend fun importRoadReplay(stream: InputStream, now: Long = System.currentTimeMillis()): String {
+        val replay = readRoadReplay(stream, now)
+        val trip = replay.trip
+        dao.insertReplayIfAbsent(trip.toTripEntity(), trip.events.map { it.toEntity(trip.id) },
+            replay.prompts.map { it.toEntity() })
+        return trip.id
+    }
+
     suspend fun saveTrip(trip: AnalyzedTrip, prompts: List<PromptRecord>) {
         dao.insertFull(
             trip = trip.toTripEntity(),
@@ -94,14 +108,13 @@ class TripRepository(
         note: String? = null,
         nowMillis: Long = System.currentTimeMillis(),
     ) {
-        dao.updateEventFeedback(
+        dao.recordFeedback(
             eventId = eventId,
             verdict = verdict.name,
             note = note,
             at = nowMillis,
-            corrected = verdict == FeedbackVerdict.WRONG_EVENT,
+            corrected = verdict.disputesEvidence,
         )
-        dao.updatePromptFeedbackForEvent(eventId, verdict.name, nowMillis)
     }
 
     suspend fun submitPromptFeedback(
@@ -148,6 +161,10 @@ class TripRepository(
                         put("startedAtMillis", trip.startedAtMillis)
                         put("endedAtMillis", trip.endedAtMillis)
                         put("source", trip.source.name)
+                        if (trip.source == TripSource.PUBLIC_REPLAY) {
+                            put("title", trip.notes)
+                            put("eligibleFollowMs", trip.eligibleFollowMs)
+                        }
                         put("distanceMeters", trip.distanceMeters)
                         put("durationSeconds", trip.durationSeconds)
                         put("maxSpeedMps", trip.maxSpeedMps)

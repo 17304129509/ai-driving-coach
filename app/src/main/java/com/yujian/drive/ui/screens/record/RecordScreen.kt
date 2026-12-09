@@ -354,13 +354,14 @@ private fun RecordingContent(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "现在不需要提醒",
+                            text = if (state.isDemo) "现在不需要提醒" else "正在记录本次行程",
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.textSecondary,
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = "正在观察车距与场景 · 默认安静",
+                            text = if (state.isDemo) "正在观察车距与场景 · 默认安静"
+                            else "设备测距待标定 · 当前不判定跟车距离",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textTertiary,
                         )
@@ -405,7 +406,8 @@ private fun RecordingContent(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "行车中请勿操作屏幕 · 语音与震动会自己出现",
+                text = if (state.isDemo) "行车中请勿操作屏幕 · 语音与震动会自己出现"
+                else "请停车后再操作屏幕或结束记录",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textTertiary,
                 textAlign = TextAlign.Center,

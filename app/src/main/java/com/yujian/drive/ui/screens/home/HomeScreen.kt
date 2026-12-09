@@ -119,6 +119,15 @@ fun HomeScreen(
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
     }
+    val replayPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vm.importRoadReplay { context.contentResolver.openInputStream(it) } }
+    }
+    LaunchedEffect(state.importedTripId) {
+        state.importedTripId?.let {
+            vm.consumeImportedTrip()
+            onOpenTrip(it)
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -195,7 +204,7 @@ fun HomeScreen(
             if (state.demoCount > 0 && state.settings.showDemoData) {
                 item {
                     NoticeBanner(
-                        text = "包含 ${state.demoCount} 段示例/模拟记录；示例进入画像与周报，回放只用于展示。",
+                        text = "包含 ${state.demoCount} 段示例/模拟记录。画像和周报可切换数据来源。",
                         icon = Icons.Rounded.Info,
                         actionLabel = "隐藏",
                         onAction = { vm.dismissDemoBanner() },
@@ -238,9 +247,16 @@ fun HomeScreen(
                 }
             }
 
+            if (state.phase == SessionPhase.IDLE) item {
+                GhostActionButton(
+                    if (state.importing) "正在核验道路回放…" else "导入道路回放",
+                    { if (!state.importing) replayPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                )
+            }
+
             state.report?.let { report ->
                 item {
-                    WeeklyPeek(report = report, onOpen = onOpenReport)
+                    WeeklyPeek(report = report, source = state.statsSource, onOpen = onOpenReport)
                 }
             }
 
@@ -603,13 +619,13 @@ private fun BaselineHero(
 }
 
 @Composable
-private fun WeeklyPeek(report: WeeklyReport, onOpen: () -> Unit) {
+private fun WeeklyPeek(report: WeeklyReport, source: TripSource, onOpen: () -> Unit) {
     val palette = LocalYujianPalette.current
     YujianCard(onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "周报 · ${report.weekLabel}",
+                    text = "${if (source == TripSource.DEMO) "演示周报" else "周报"} · ${report.weekLabel}",
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.textSecondary,
                 )
@@ -695,10 +711,10 @@ private fun TripRow(trip: TripSummary, onClick: () -> Unit) {
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textTertiary,
                     )
-                    if (trip.source == TripSource.DEMO || trip.source == TripSource.PREVIEW) {
+                    if (trip.source == TripSource.DEMO || trip.source == TripSource.PREVIEW || trip.source == TripSource.PUBLIC_REPLAY) {
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "示例",
+                            text = if (trip.source == TripSource.PUBLIC_REPLAY) "公开回放" else "示例",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textTertiary,
                             modifier = Modifier

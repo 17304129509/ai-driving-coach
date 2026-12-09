@@ -3,6 +3,7 @@ package com.yujian.core.domain.pipeline
 import com.yujian.core.domain.model.EventType
 import com.yujian.core.domain.model.PromptChannel
 import com.yujian.core.domain.model.QuietMode
+import com.yujian.core.domain.model.TripSource
 import com.yujian.core.domain.sim.DemoScripts
 import com.yujian.core.domain.sim.SyntheticDriveGenerator
 import org.junit.Assert.assertEquals
@@ -14,13 +15,14 @@ class LiveTripEngineTest {
 
     private fun replay(
         quietMode: QuietMode = QuietMode.BALANCED,
+        source: TripSource = TripSource.PREVIEW,
     ): Pair<LiveTripEngine, TripAnalysisResult> {
         val drive = SyntheticDriveGenerator().generate(DemoScripts.eveningRampCommute(1_765_000_000_000L))
         val engine = LiveTripEngine()
         engine.start(
             tripId = drive.recording.id,
             startedAtMillis = drive.recording.startedAtMillis,
-            settings = LiveSessionSettings(quietMode = quietMode),
+            settings = LiveSessionSettings(quietMode = quietMode, source = source),
         )
         var visionIndex = 0
         var locationIndex = 0
@@ -69,6 +71,14 @@ class LiveTripEngineTest {
         val live = result.prompts.filter { it.channel == PromptChannel.VOICE || it.channel == PromptChannel.HAPTIC }
         assertTrue("quiet mode should not speak or vibrate: $live", live.isEmpty())
         assertTrue(result.prompts.all { it.channel == PromptChannel.CARD })
+    }
+
+    @Test
+    fun realUncalibratedVision_staysOutOfFollowingEventsAndLiveAlerts() {
+        val (_, result) = replay(source = TripSource.REAL)
+        assertFalse(result.trip.events.any { it.type == EventType.TAILGATING })
+        assertTrue(result.trip.events.any { it.type == EventType.HARSH_BRAKE })
+        assertFalse(result.prompts.any { it.channel == PromptChannel.VOICE || it.channel == PromptChannel.HAPTIC })
     }
 
     @Test

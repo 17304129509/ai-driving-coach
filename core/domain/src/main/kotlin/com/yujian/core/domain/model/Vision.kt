@@ -54,6 +54,7 @@ data class LeadVehicleObservation(
     val timeToCollisionSeconds: Double?,
     val laneOverlap: Double,
     val confidence: Double,
+    val gapQuality: com.yujian.core.domain.replay.LiveGapQuality? = null,
 )
 
 data class VisionSample(

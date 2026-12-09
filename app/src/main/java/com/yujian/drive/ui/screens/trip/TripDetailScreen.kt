@@ -1,5 +1,6 @@
 package com.yujian.drive.ui.screens.trip
 
+
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -115,7 +116,7 @@ fun TripDetailScreen(
             TripTopBar(
                 trip = trip,
                 onBack = onBack,
-                onShare = trip?.let { current -> { shareTrip(context, current) } },
+                onShare = trip?.takeUnless { it.source == TripSource.PUBLIC_REPLAY }?.let { current -> { shareTrip(context, current) } },
             )
             if (state.isLoading && trip == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -126,12 +127,23 @@ fun TripDetailScreen(
                     Text("没有找到这段行程。", color = palette.textSecondary)
                 }
             } else {
+                val publicReplay = trip.source == TripSource.PUBLIC_REPLAY
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 40.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item {
+                    if (publicReplay) item {
+                        YujianCard {
+                            Text(trip.notes ?: "道路回放", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                            Text("公开道路回放 · %.1f 秒 · %d 条记录".format(trip.durationSeconds, trip.eventCount),
+                                color = palette.textSecondary)
+                            if (trip.eligibleFollowMs > 0) Text(
+                                "可核验的主线跟车 %.1f 秒".format(trip.eligibleFollowMs / 1_000.0),
+                                color = palette.textSecondary,
+                            )
+                        }
+                    } else item {
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -182,7 +194,7 @@ fun TripDetailScreen(
                         }
                     }
 
-                    item {
+                    if (!publicReplay) item {
                         TripStats(trip)
                     }
 
@@ -199,7 +211,7 @@ fun TripDetailScreen(
                         }
                     }
 
-                    item {
+                    if (!publicReplay) item {
                         TripNarrative(trip, state.prompts)
                     }
 
@@ -231,7 +243,8 @@ fun TripDetailScreen(
                                             color = palette.textPrimary,
                                         )
                                         Text(
-                                            "继续保持 2 秒车距；下一次行程会重新建立基线。",
+                                            if (publicReplay) "这段回放未生成疑似短时距记录。"
+                                            else "继续保持 2 秒车距；下一次行程会重新建立基线。",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = palette.textSecondary,
                                         )
@@ -241,11 +254,12 @@ fun TripDetailScreen(
                         }
                     } else {
                         items(trip.events, key = { it.id }) { event ->
-                            EventRow(event = event, onClick = { selectedEventId = event.id })
+                            EventRow(event = event, prompt = state.prompts.firstOrNull { it.eventId == event.id },
+                                tripStart = trip.startedAtMillis, onClick = { selectedEventId = event.id })
                         }
                     }
 
-                    if (trip.dataQuality.degradations.isNotEmpty()) {
+                    if (!publicReplay && trip.dataQuality.degradations.isNotEmpty()) {
                         item {
                             YujianCard {
                                 Row(verticalAlignment = Alignment.Top) {
@@ -293,7 +307,9 @@ fun TripDetailScreen(
         ) {
             EventSheetContent(
                 event = selectedEvent,
-                feedbackBusy = false,
+                prompt = state.prompts.firstOrNull { it.eventId == selectedEvent.id },
+                tripStart = checkNotNull(trip).startedAtMillis,
+                feedbackBusy = state.isLoading,
                 onFeedback = { verdict ->
                     vm.submitFeedback(selectedEvent.id, verdict)
                 },
@@ -451,7 +467,7 @@ private fun TripNarrative(trip: AnalyzedTrip, prompts: List<PromptRecord>) {
 }
 
 @Composable
-private fun EventRow(event: DrivingEvent, onClick: () -> Unit) {
+private fun EventRow(event: DrivingEvent, prompt: PromptRecord?, tripStart: Long, onClick: () -> Unit) {
     val palette = LocalYujianPalette.current
     val color = eventColor(event.type)
     YujianCard(onClick = onClick, contentPadding = PaddingValues(16.dp)) {
@@ -469,13 +485,15 @@ private fun EventRow(event: DrivingEvent, onClick: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = event.type.labelZh,
+                        text = if (event.replay == null) event.type.labelZh else event.explanation?.headline.orEmpty(),
                         style = MaterialTheme.typography.labelMedium,
                         color = color,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = formatTime(event.startMillis),
+                        text = if (event.replay == null) formatTime(event.startMillis)
+                            else "%.1f 秒 · %s".format(((prompt?.decidedAtMillis ?: event.startMillis) - tripStart) / 1000.0,
+                                prompt?.action?.replayLabel ?: "回放"),
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textTertiary,
                     )
@@ -490,7 +508,8 @@ private fun EventRow(event: DrivingEvent, onClick: () -> Unit) {
                 }
                 Spacer(Modifier.height(5.dp))
                 Text(
-                    text = event.explanation?.headline ?: event.type.labelZh,
+                    text = if (event.replay == null) event.explanation?.headline ?: event.type.labelZh
+                        else event.feedback?.verdict?.let { "已反馈 · ${it.labelZh}" } ?: "第 ${event.replay?.frame} 帧",
                     style = MaterialTheme.typography.titleSmall,
                     color = palette.textPrimary,
                     maxLines = 2,
@@ -504,7 +523,7 @@ private fun EventRow(event: DrivingEvent, onClick: () -> Unit) {
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(
+                if (event.replay == null) Text(
                     text = "${(event.confidence * 100).toInt()}%",
                     style = MaterialTheme.typography.labelMedium,
                     color = if (event.confidence > 0.65) palette.positive else palette.textSecondary,
@@ -515,16 +534,22 @@ private fun EventRow(event: DrivingEvent, onClick: () -> Unit) {
     }
 }
 
-private fun metricLine(event: DrivingEvent): String = when (event.type) {
+private fun metricLine(event: DrivingEvent): String = when {
+    event.replay != null && event.evidence.timeHeadwaySeconds == null -> "车头时距无法判断"
+    event.replay != null -> "车头时距 %.2f 秒 · 持续 %.1f 秒".format(event.evidence.timeHeadwaySeconds, event.durationSeconds)
+    else -> when (event.type) {
     EventType.TAILGATING -> "最小车距 ${formatRate(event.peakValue)} 秒 · 持续 ${event.durationSeconds.toInt()} 秒"
     EventType.HARSH_BRAKE, EventType.HARSH_ACCEL, EventType.HARSH_CORNER ->
         "峰值 ${formatRate(abs(event.peakValue) / 9.80665)}g · 持续 ${formatRate(event.durationSeconds)} 秒"
     EventType.LANE_DEPARTURE -> "最大偏移 ${formatRate(event.peakValue)} 米 · 持续 ${event.durationSeconds.toInt()} 秒"
+    }
 }
 
 @Composable
 private fun EventSheetContent(
     event: DrivingEvent,
+    prompt: PromptRecord?,
+    tripStart: Long,
     feedbackBusy: Boolean,
     onFeedback: (FeedbackVerdict) -> Unit,
     onClose: () -> Unit,
@@ -532,6 +557,7 @@ private fun EventSheetContent(
     val palette = LocalYujianPalette.current
     val color = eventColor(event.type)
     val explanation = event.explanation
+    val replay = event.replay
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -551,17 +577,17 @@ private fun EventSheetContent(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = event.type.labelZh,
+                    text = if (replay == null) event.type.labelZh else "公开回放",
                     style = MaterialTheme.typography.titleLarge,
                     color = palette.textPrimary,
                 )
                 Text(
-                    text = "${formatTime(event.startMillis)} · ${event.scene.labelZh}",
+                    text = if (replay == null) "${formatTime(event.startMillis)} · ${event.scene.labelZh}" else replay.source,
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textSecondary,
                 )
             }
-            Pill(
+            if (replay == null) Pill(
                 text = "${(event.confidence * 100).toInt()}% 把握",
                 color = if (event.confidence > 0.65) palette.positive else palette.accent,
                 background = if (event.confidence > 0.65) palette.positiveSoft else palette.accentSoft,
@@ -576,10 +602,14 @@ private fun EventSheetContent(
         )
         Spacer(Modifier.height(18.dp))
 
-        ExplanationBlock("发生了什么", explanation?.whatHappened ?: "记录到一次${event.type.labelZh}。")
-        ExplanationBlock("为什么", explanation?.why ?: "需要更多上下文才能解释。")
-        ExplanationBlock("你做了什么", explanation?.whatYouDid ?: "没有足够的横向数据判断。", color = palette.positive)
-        ExplanationBlock("下次怎么做", explanation?.nextAction ?: "保持 2 秒车距，提前松油。", color = palette.accent)
+        if (replay != null) {
+            ReplayEventEvidence(event, replay, prompt, tripStart)
+        } else {
+            ExplanationBlock("发生了什么", explanation?.whatHappened ?: "记录到一次${event.type.labelZh}。")
+            ExplanationBlock("为什么", explanation?.why ?: "需要更多上下文才能解释。")
+            ExplanationBlock("你做了什么", explanation?.whatYouDid ?: "没有足够的横向数据判断。", color = palette.positive)
+            ExplanationBlock("下次怎么做", explanation?.nextAction ?: "保持 2 秒车距，提前松油。", color = palette.accent)
+        }
 
         explanation?.evidenceLine?.takeIf { it.isNotBlank() }?.let {
             Spacer(Modifier.height(6.dp))
@@ -613,7 +643,8 @@ private fun EventSheetContent(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "反馈会改变下一次提醒的时机与通道，也会修正画像。",
+            if (replay == null) "反馈会改变下一次提醒的时机与通道，也会修正画像。"
+            else "纠正会更新回放周报，也可导出到电脑定位这条记录。",
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary,
         )
@@ -623,7 +654,7 @@ private fun EventSheetContent(
             FeedbackVerdict.TOO_EARLY to "太早",
             FeedbackVerdict.TOO_NOISY to "太吵",
             FeedbackVerdict.BAD_TIMING to "不合时宜",
-        )
+        ).filter { (verdict, _) -> replay == null || verdict != FeedbackVerdict.BAD_TIMING }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             verdicts.forEach { (verdict, label) ->
                 val selected = event.feedback?.verdict == verdict
@@ -646,8 +677,15 @@ private fun EventSheetContent(
             }
         }
         Spacer(Modifier.height(10.dp))
-        TextButton(onClick = { onFeedback(FeedbackVerdict.WRONG_EVENT) }) {
-            Text("这不是我的习惯", color = palette.textTertiary)
+        TextButton(enabled = !feedbackBusy, onClick = { onFeedback(FeedbackVerdict.WRONG_EVENT) }) {
+            Text(if (replay == null) "这不是我的习惯" else "不准确")
+        }
+        if (event.type == EventType.TAILGATING) {
+            listOf(FeedbackVerdict.WRONG_LEAD, FeedbackVerdict.WRONG_GAP, FeedbackVerdict.BAD_TIMING).forEach { verdict ->
+                if (replay != null || verdict != FeedbackVerdict.BAD_TIMING) {
+                    TextButton(enabled = !feedbackBusy, onClick = { onFeedback(verdict) }) { Text(verdict.labelZh) }
+                }
+            }
         }
         event.feedback?.let { feedback ->
             Text(
@@ -657,6 +695,7 @@ private fun EventSheetContent(
             )
         }
         Spacer(Modifier.height(6.dp))
+        if (event.type == EventType.TAILGATING) RoadCaseButton()
         TextButton(onClick = onClose) { Text("收起", color = palette.textSecondary) }
     }
 }

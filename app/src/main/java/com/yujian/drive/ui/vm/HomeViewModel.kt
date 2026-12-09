@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 
 data class HomeUiState(
     val recentTrips: List<TripSummary> = emptyList(),
@@ -32,6 +34,9 @@ data class HomeUiState(
     val demoCount: Int = 0,
     val isLoading: Boolean = true,
     val message: String? = null,
+    val statsSource: TripSource = TripSource.REAL,
+    val importing: Boolean = false,
+    val importedTripId: String? = null,
 )
 
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
@@ -82,17 +87,19 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 withContext(Dispatchers.IO) {
                     container.demoSeeder.seedIfNeeded()
                     val now = System.currentTimeMillis()
-                    val portfolio = container.habitRepository.loadPortfolio(now)
-                    val report = container.reportRepository.generate(now)
+                    val source = container.tripRepository.defaultStatsSource()
+                    val portfolio = container.habitRepository.loadPortfolio(now, source = source)
+                    val report = container.reportRepository.generate(now, source)
                     val demoCount = container.tripRepository.countDemoTrips()
-                    Triple(portfolio, report, demoCount)
+                    HomeUiState(portfolio = portfolio, report = report, demoCount = demoCount, statsSource = source)
                 }
-            }.onSuccess { (portfolio, report, demoCount) ->
+            }.onSuccess { result ->
                 _state.update {
                     it.copy(
-                        portfolio = portfolio,
-                        report = report,
-                        demoCount = demoCount,
+                        portfolio = result.portfolio,
+                        report = result.report,
+                        demoCount = result.demoCount,
+                        statsSource = result.statsSource,
                         isLoading = false,
                     )
                 }
@@ -111,9 +118,31 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     fun startRealTrip(): Boolean = container.tripCoordinator.startRealTrip(_state.value.settings)
 
+    fun importRoadReplay(open: () -> InputStream?) {
+        if (_state.value.importing) return
+        _state.update { it.copy(importing = true) }
+        viewModelScope.launch {
+            try {
+                val id = withContext(Dispatchers.IO) {
+                    checkNotNull(open()).use { container.tripRepository.importRoadReplay(it) }
+                }
+                _state.update { it.copy(importedTripId = id) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _state.update { it.copy(message = "导入失败，请选择完整的驭见道路回放 JSON。") }
+            } finally {
+                _state.update { it.copy(importing = false) }
+            }
+        }
+    }
+
+    fun consumeImportedTrip() { _state.update { it.copy(importedTripId = null) } }
+
     fun startDemo(scenarioId: String): Boolean = container.demoRunner.start(scenarioId)
 
     fun consumeMessage() {
+        _state.update { it.copy(message = null) }
         container.sessionStore.consumeMessage()
     }
 

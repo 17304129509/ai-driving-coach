@@ -186,7 +186,7 @@ fun SettingsScreen(
             if (state.demoCount > 0) {
                 item {
                     NoticeBanner(
-                        text = "有 ${state.demoCount} 段示例/模拟记录。示例会进入画像与周报，回放只用于展示。",
+                        text = "有 ${state.demoCount} 段示例或模拟记录。可在画像和周报中切换到「演示」。",
                         icon = Icons.Rounded.Info,
                         actionLabel = "清除",
                         onAction = { showDeleteDemo = true },

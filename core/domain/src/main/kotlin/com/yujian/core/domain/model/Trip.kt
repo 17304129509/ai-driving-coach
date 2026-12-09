@@ -7,6 +7,7 @@ enum class TripSource {
     /** A playback of the demo scenario; visible in the timeline but not in habit/report statistics. */
     PREVIEW,
     IMPORTED,
+    PUBLIC_REPLAY,
 }
 
 data class TelemetryPoint(
@@ -85,6 +86,7 @@ data class AnalyzedTrip(
     val dataQuality: DataQuality,
     val videoPath: String? = null,
     val notes: String? = null,
+    val eligibleFollowMs: Long = 0,
 ) {
     val distanceKm: Double get() = distanceMeters / 1000.0
 

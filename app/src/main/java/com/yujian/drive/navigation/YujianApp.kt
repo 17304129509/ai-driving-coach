@@ -1,5 +1,7 @@
 package com.yujian.drive.navigation
 
+import com.yujian.core.domain.model.TripSource
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -186,12 +188,15 @@ fun YujianApp(
             composable(Routes.HABITS) {
                 HabitsScreen(
                     container = container,
-                    onOpenHabit = { navController.navigate(Routes.habit(it)) },
+                    onOpenHabit = { type, source -> navController.navigate(Routes.habit(type, source)) },
                 )
             }
             composable(
                 route = Routes.HABIT,
-                arguments = listOf(navArgument("habitType") { type = NavType.StringType }),
+                arguments = listOf(
+                    navArgument("habitType") { type = NavType.StringType },
+                    navArgument("source") { type = NavType.StringType },
+                ),
             ) { entry ->
                 val type = entry.arguments?.getString("habitType")
                     ?.let { runCatching { HabitType.valueOf(it) }.getOrNull() }
@@ -199,6 +204,7 @@ fun YujianApp(
                     HabitDetailScreen(
                         container = container,
                         type = type,
+                        source = entry.arguments?.getString("source")?.let(TripSource::valueOf) ?: TripSource.REAL,
                         onBack = { navController.popBackStack() },
                     )
                 }

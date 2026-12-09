@@ -1,6 +1,7 @@
 package com.yujian.drive.navigation
 
 import com.yujian.core.domain.model.HabitType
+import com.yujian.core.domain.model.TripSource
 
 object Routes {
     const val ONBOARDING = "onboarding"
@@ -14,8 +15,8 @@ object Routes {
     const val ABOUT = "about"
 
     const val TRIP = "trip/{tripId}"
-    const val HABIT = "habit/{habitType}"
+    const val HABIT = "habit/{habitType}/{source}"
 
     fun trip(tripId: String): String = "trip/$tripId"
-    fun habit(type: HabitType): String = "habit/${type.name}"
+    fun habit(type: HabitType, source: TripSource): String = "habit/${type.name}/${source.name}"
 }

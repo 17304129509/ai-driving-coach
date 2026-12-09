@@ -25,7 +25,7 @@ class PromptPlanner(
         val candidates = events
             .asSequence()
             .filter { !it.corrected }
-            .filter { it.feedback?.verdict != com.yujian.core.domain.model.FeedbackVerdict.WRONG_EVENT }
+            .filter { it.feedback?.verdict?.disputesEvidence != true }
             .mapNotNull { event ->
                 val decision = decisions[event.id]
                 val deferred = decision == null ||

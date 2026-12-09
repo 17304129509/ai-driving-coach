@@ -1,5 +1,8 @@
 package com.yujian.core.data.db
 
+import com.yujian.core.data.replay.decodeReplay
+import com.yujian.core.data.replay.encodeReplay
+
 import com.yujian.core.domain.model.AnalyzedTrip
 import com.yujian.core.domain.model.DataQuality
 import com.yujian.core.domain.model.DrivingEvent
@@ -122,6 +125,7 @@ object Mappers {
         framesAnalyzed = visionSummary.framesAnalyzed,
         videoPath = videoPath,
         notes = notes,
+        eligibleFollowMs = eligibleFollowMs,
         createdAt = System.currentTimeMillis(),
     )
 
@@ -193,6 +197,7 @@ object Mappers {
         feedbackNote = feedback?.note,
         feedbackAt = feedback?.createdAtMillis,
         corrected = corrected,
+        replayEvidenceJson = replay?.encodeReplay(),
     )
 
     fun PromptRecord.toEntity(): PromptEntity = PromptEntity(
@@ -276,6 +281,7 @@ object Mappers {
             ),
             videoPath = trip.videoPath,
             notes = trip.notes,
+            eligibleFollowMs = trip.eligibleFollowMs,
         )
     }
 
@@ -324,6 +330,7 @@ object Mappers {
             )
         },
         corrected = corrected,
+        replay = replayEvidenceJson?.let(::decodeReplay),
     )
 
     fun PromptEntity.toDomain(): PromptRecord = PromptRecord(

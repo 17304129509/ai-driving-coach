@@ -78,6 +78,26 @@ interface TripDao {
     suspend fun loadTripsSince(sinceMillis: Long): List<TripWithDetails>
 
     @Transaction
+    @Query("SELECT * FROM trips WHERE source = :source AND endedAt >= :sinceMillis ORDER BY endedAt DESC")
+    suspend fun loadSourceSince(source: String, sinceMillis: Long): List<TripWithDetails>
+
+    @Query("SELECT endedAt FROM trips WHERE source = :source AND endedAt < :before ORDER BY endedAt DESC")
+    suspend fun sourceEndDates(source: String, before: Long): List<Long>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM trips WHERE source = :source)")
+    suspend fun hasSource(source: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM trips WHERE id = :id)")
+    suspend fun containsTrip(id: String): Boolean
+
+    @Transaction
+    suspend fun insertReplayIfAbsent(trip: TripEntity, events: List<EventEntity>, prompts: List<PromptEntity>) {
+        if (!containsTrip(trip.id)) {
+            insertFull(trip, emptyList(), emptyList(), emptyList(), events, prompts)
+        }
+    }
+
+    @Transaction
     @Query("SELECT * FROM trips WHERE source = :source ORDER BY endedAt DESC")
     suspend fun loadTripsBySource(source: String): List<TripWithDetails>
 
@@ -116,6 +136,12 @@ interface TripDao {
 
     @Query("UPDATE prompts SET feedbackVerdict = :verdict, feedbackAt = :at WHERE eventId = :eventId")
     suspend fun updatePromptFeedbackForEvent(eventId: String, verdict: String, at: Long)
+
+    @Transaction
+    suspend fun recordFeedback(eventId: String, verdict: String, note: String?, at: Long, corrected: Boolean) {
+        updateEventFeedback(eventId, verdict, note, at, corrected)
+        updatePromptFeedbackForEvent(eventId, verdict, at)
+    }
 
     @Query("UPDATE prompts SET feedbackVerdict = :verdict, feedbackAt = :at WHERE id = :promptId")
     suspend fun updatePromptFeedback(promptId: String, verdict: String, at: Long)

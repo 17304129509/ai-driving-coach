@@ -40,6 +40,7 @@ data class TripEntity(
     val framesAnalyzed: Int,
     val videoPath: String?,
     val notes: String?,
+    @androidx.room.ColumnInfo(defaultValue = "0") val eligibleFollowMs: Long = 0,
     val createdAt: Long,
 )
 
@@ -156,6 +157,7 @@ data class EventEntity(
     val feedbackNote: String?,
     val feedbackAt: Long?,
     val corrected: Boolean,
+    val replayEvidenceJson: String? = null,
 )
 
 @Entity(

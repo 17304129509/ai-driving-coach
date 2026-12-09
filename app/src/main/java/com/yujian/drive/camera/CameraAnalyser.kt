@@ -46,15 +46,18 @@ class CameraAnalyser(
     private val vehicleDetector = VehicleDetector(context)
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var imageAnalysis: ImageAnalysis? = null
     private var recorder: Recorder? = null
     private var recording: Recording? = null
     private var videoFile: File? = null
     private var frameCounter = 0
     private var lastAnalysedAt = 0L
     private val running = AtomicBoolean(false)
+    private val stopped = AtomicBoolean(false)
     private var lastStatus: String? = null
 
     fun start(videoEnabled: Boolean): Boolean {
+        if (stopped.get()) return false
         if (running.get()) return true
         vehicleDetector.initialize()
         if (!vehicleDetector.available) {
@@ -62,12 +65,14 @@ class CameraAnalyser(
         }
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            if (stopped.get()) return@addListener
             try {
                 val provider = future.get()
                 val analysis = ImageAnalysis.Builder()
                     .setTargetResolution(Size(640, 480))
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
+                imageAnalysis = analysis
                 analysis.setAnalyzer(analyserExecutor) { image -> analyse(image) }
 
                 var boundWithVideo = false
@@ -118,14 +123,19 @@ class CameraAnalyser(
     }
 
     fun stop(): String? {
-        running.set(false)
-        runCatching { recording?.stop() }
-        recording = null
-        recorder = null
-        runCatching { cameraProvider?.unbindAll() }
-        cameraProvider = null
-        vehicleDetector.close()
-        analyserExecutor.shutdown()
+        if (stopped.compareAndSet(false, true)) {
+            running.set(false)
+            imageAnalysis?.clearAnalyzer()
+            imageAnalysis = null
+            runCatching { recording?.stop() }
+            recording = null
+            recorder = null
+            runCatching { cameraProvider?.unbindAll() }
+            cameraProvider = null
+            // The native detector must outlive any inference already on the frame executor.
+            analyserExecutor.execute(vehicleDetector::close)
+            analyserExecutor.shutdown()
+        }
         return videoFile?.takeIf { it.exists() && it.length() > 0 }?.absolutePath
     }
 
@@ -171,7 +181,7 @@ class CameraAnalyser(
                 lead = lead,
                 frameQuality = if (vehicleDetector.available) 0.8 else 0.55,
             )
-            onVision(vision)
+            if (running.get()) onVision(vision)
         } catch (_: Exception) {
             // A single bad frame must never stop the camera pipeline.
         } finally {

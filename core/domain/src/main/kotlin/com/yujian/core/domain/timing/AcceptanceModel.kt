@@ -47,6 +47,8 @@ class AcceptanceModel {
             FeedbackVerdict.TOO_NOISY,
             FeedbackVerdict.BAD_TIMING,
             FeedbackVerdict.WRONG_EVENT,
+            FeedbackVerdict.WRONG_LEAD,
+            FeedbackVerdict.WRONG_GAP,
             -> beta.failures += 1.0
         }
     }

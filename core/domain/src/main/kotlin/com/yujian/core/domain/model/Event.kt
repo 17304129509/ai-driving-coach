@@ -42,8 +42,13 @@ enum class FeedbackVerdict(val labelZh: String) {
     RIGHT("说得对"),
     TOO_EARLY("太早"),
     TOO_NOISY("太吵"),
-    BAD_TIMING("不合时宜"),
+    BAD_TIMING("提醒时机不合适"),
     WRONG_EVENT("这不是我的习惯"),
+    WRONG_LEAD("前车选错了"),
+    WRONG_GAP("距离有疑问");
+
+    val disputesEvidence: Boolean
+        get() = this == WRONG_EVENT || this == WRONG_LEAD || this == WRONG_GAP
 }
 
 data class EventFeedback(
@@ -68,6 +73,7 @@ data class DrivingEvent(
     val explanation: EventExplanation? = null,
     val feedback: EventFeedback? = null,
     val corrected: Boolean = false,
+    val replay: com.yujian.core.domain.replay.ReplayEvidence? = null,
 ) {
     val typeLabel: String get() = type.labelZh
 

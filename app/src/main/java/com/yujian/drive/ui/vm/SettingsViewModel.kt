@@ -73,8 +73,6 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 container.tripRepository.deleteDemoTrips()
-                container.reportRepository.clearAll()
-                container.habitRepository.clearFocus()
                 container.settingsRepository.setDemoSeeded(true)
             }
             refreshCounts()

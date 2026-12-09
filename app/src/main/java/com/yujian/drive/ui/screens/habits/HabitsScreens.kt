@@ -1,5 +1,10 @@
 package com.yujian.drive.ui.screens.habits
 
+import androidx.compose.runtime.LaunchedEffect
+import com.yujian.core.domain.model.TripSource
+import com.yujian.drive.ui.components.ReplayStats
+import com.yujian.drive.ui.components.StatsSources
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,7 +83,7 @@ fun habitIcon(type: HabitType): ImageVector = when (type) {
 @Composable
 fun HabitsScreen(
     container: AppContainer,
-    onOpenHabit: (HabitType) -> Unit,
+    onOpenHabit: (HabitType, TripSource) -> Unit,
 ) {
     val vm: HabitsViewModel = viewModel(factory = HabitsViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
@@ -86,6 +91,8 @@ fun HabitsScreen(
     val portfolio = state.portfolio
     val focus = portfolio.focus
     val focusHabit = focus?.let { portfolio.habit(it.type) }
+    val replay = state.replay
+    LaunchedEffect(Unit) { vm.refresh() }
 
     LazyColumn(
         modifier = Modifier
@@ -109,7 +116,11 @@ fun HabitsScreen(
             )
         }
 
-        if (state.isLoading && portfolio.habits.isEmpty()) {
+        item { StatsSources(state.source ?: TripSource.REAL, vm::refresh) }
+
+        if (replay != null) {
+            item { ReplayStats(replay) }
+        } else if (state.isLoading && portfolio.habits.isEmpty()) {
             item {
                 Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = palette.accent)
@@ -145,7 +156,7 @@ fun HabitsScreen(
                 HabitRow(
                     habit = habit,
                     isFocus = habit.type == focus?.type,
-                    onClick = { onOpenHabit(habit.type) },
+                    onClick = { onOpenHabit(habit.type, state.source ?: TripSource.REAL) },
                 )
             }
 
@@ -393,6 +404,7 @@ private fun TrendMini(direction: TrendDirection) {
 fun HabitDetailScreen(
     container: AppContainer,
     type: HabitType,
+    source: TripSource,
     onBack: () -> Unit,
 ) {
     val vm: HabitsViewModel = viewModel(factory = HabitsViewModel.factory(container))
@@ -400,6 +412,7 @@ fun HabitDetailScreen(
     val palette = LocalYujianPalette.current
     val habit = state.portfolio.habit(type)
     val focusType = state.portfolio.focus?.type
+    LaunchedEffect(source) { vm.refresh(source) }
 
     Column(Modifier.fillMaxSize().background(palette.background)) {
         Row(

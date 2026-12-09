@@ -3,6 +3,8 @@ package com.yujian.core.data.db
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import android.content.Context
 
 @Database(
@@ -16,7 +18,7 @@ import android.content.Context
         WeeklyReportEntity::class,
         FocusHabitEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class YujianDatabase : RoomDatabase() {
@@ -27,9 +29,18 @@ abstract class YujianDatabase : RoomDatabase() {
     companion object {
         const val NAME = "yujian.db"
 
+        val Migration1To2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE trips ADD COLUMN eligibleFollowMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE events ADD COLUMN replayEvidenceJson TEXT")
+                db.execSQL("DELETE FROM weekly_reports")
+                db.execSQL("DELETE FROM focus_habit")
+            }
+        }
+
         fun build(context: Context): YujianDatabase =
             Room.databaseBuilder(context.applicationContext, YujianDatabase::class.java, NAME)
-                .fallbackToDestructiveMigration()
+                .addMigrations(Migration1To2)
                 .build()
     }
 }
