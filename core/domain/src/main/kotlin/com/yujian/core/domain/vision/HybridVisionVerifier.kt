@@ -10,14 +10,24 @@ import kotlin.math.max
 import kotlin.math.min
 
 data class HybridVerifierConfig(
+    /** High-confidence YOLO threshold trusted immediately without Transformer confirmation. */
+    val trustedPrimaryConfThreshold: Double = 0.50,
     /** Primary YOLO acceptance confidence threshold. */
-    val primaryConfThreshold: Double = 0.28,
+    val primaryConfThreshold: Double = 0.26,
     /** Soft lower threshold for Transformer-confirmed or 2-frame CV rescue when resource load is low. */
     val softConfThreshold: Double = 0.14,
+    /** Minimum Transformer score counted as supporting evidence (confirms YOLO / prevents FP suppression). */
+    val transformerSupportThreshold: Double = 0.25,
     /** High-confidence threshold for Slow-Fast Transformer Auditor direct rescue of YOLO misses. */
-    val transformerRescueThreshold: Double = 0.46,
+    val transformerRescueThreshold: Double = 0.48,
     /** IoU threshold for Transformer confirmation of a weak YOLO candidate. */
     val transformerConfirmIou: Double = 0.30,
+    /** IoU threshold for Transformer support of a newly-appearing moderate YOLO candidate. */
+    val transformerSupportIou: Double = 0.22,
+    /** Suppress newly-appearing moderate YOLO detections when fresh Transformer audit gives zero support. */
+    val suppressUnconfirmedNewDetections: Boolean = true,
+    /** Suppress smaller nested split-boxes inside a larger higher-confidence vehicle (multi-detection cleanup). */
+    val suppressNestedSplitDuplicates: Boolean = true,
     /** Cross-class deduplication IoU threshold (critical for NMS-free YOLO26n & Slow-Fast fusion). */
     val crossClassDedupIou: Double = 0.55,
     /** Minimum Sobel-like gradient energy inside candidate box to reject flat cast shadows / asphalt. */
@@ -40,11 +50,13 @@ data class HybridVerificationStats(
     val horizonFiltered: Int = 0,
     val facadeFiltered: Int = 0,
     val crossClassDeduped: Int = 0,
+    val nestedMultiDetSuppressed: Int = 0,
     val sizeReclassified: Int = 0,
     val softRescued: Int = 0,
     val temporalRescued: Int = 0,
     val transformerConfirmed: Int = 0,
     val transformerRescued: Int = 0,
+    val transformerSuppressedFp: Int = 0,
     val bypassedForResourceBudget: Boolean = false,
 )
 
@@ -86,6 +98,7 @@ class HybridVisionVerifier(
         lumaImage: LumaImage? = null,
         lowResourceAvailable: Boolean = true,
         extraAuditDetections: List<ObjectDetection> = emptyList(),
+        auditAvailable: Boolean = extraAuditDetections.isNotEmpty(),
     ): HybridVerificationResult {
         if ((rawDetections.isEmpty() && extraAuditDetections.isEmpty()) || imageWidth <= 0 || imageHeight <= 0) {
             prevFrameCandidates = emptyList()
@@ -102,13 +115,16 @@ class HybridVisionVerifier(
         var facadeFiltered = 0
         var sizeReclassified = 0
         var crossClassDeduped = 0
+        var nestedMultiDetSuppressed = 0
         var softRescued = 0
         var temporalRescued = 0
         var transformerConfirmed = 0
         var transformerRescued = 0
+        var transformerSuppressedFp = 0
 
         val validAudit = extraAuditDetections.filter { det ->
             det.width >= 3.0 && det.height >= 3.0 && det.bottom >= horizonY - 4.0 &&
+                det.confidence >= config.transformerSupportThreshold &&
                 !isEdgeClippedFacadeFalsePositive(det, imageWidth, imageHeight, confirmedByAudit = false)
         }
 
@@ -122,13 +138,24 @@ class HybridVisionVerifier(
                 horizonFiltered++
                 continue
             }
-            val confirmedByAudit = validAudit.any { det.iou(it) >= config.transformerConfirmIou }
+            val supportedByAudit = validAudit.any { det.iou(it) >= config.transformerSupportIou }
             // 1b. Reject border-touching giant building/storefront false positives unless confirmed by Transformer
-            if (isEdgeClippedFacadeFalsePositive(det, imageWidth, imageHeight, confirmedByAudit)) {
+            if (isEdgeClippedFacadeFalsePositive(det, imageWidth, imageHeight, supportedByAudit)) {
                 facadeFiltered++
                 continue
             }
-            if (det.confidence >= config.primaryConfThreshold) {
+            if (det.confidence >= config.trustedPrimaryConfThreshold) {
+                val (adjusted, changed) = apply3dSizePrior(det, imageHeight, focalPx)
+                if (changed) sizeReclassified++
+                primary += adjusted
+            } else if (det.confidence >= config.primaryConfThreshold) {
+                // Bidirectional Transformer audit: suppress newly-appearing moderate YOLO boxes
+                // when fresh Transformer audit provides zero supporting overlap (eliminates fresh FP/multi-dets)
+                val establishedInPrev = matchesPreviousFrame(det, prevFrameCandidates)
+                if (auditAvailable && config.suppressUnconfirmedNewDetections && !supportedByAudit && !establishedInPrev) {
+                    transformerSuppressedFp++
+                    continue
+                }
                 val (adjusted, changed) = apply3dSizePrior(det, imageHeight, focalPx)
                 if (changed) sizeReclassified++
                 primary += adjusted
@@ -171,8 +198,9 @@ class HybridVisionVerifier(
 
         // 4. Low-resource-gated CV-only soft-threshold rescue (only when Transformer didn't already confirm it)
         if (!lowResourceAvailable || weak.isEmpty()) {
-            val cleaned = dedupCrossClass(finalList)
-            crossClassDeduped += finalList.size - cleaned.size
+            val (cleaned, dupRemoved, nestedRemoved) = dedupAndCleanMultiDets(finalList)
+            crossClassDeduped += dupRemoved
+            nestedMultiDetSuppressed += nestedRemoved
             prevFrameCandidates = cleaned.take(24)
             return HybridVerificationResult(
                 detections = cleaned,
@@ -180,11 +208,13 @@ class HybridVisionVerifier(
                     horizonFiltered = horizonFiltered,
                     facadeFiltered = facadeFiltered,
                     crossClassDeduped = crossClassDeduped,
+                    nestedMultiDetSuppressed = nestedMultiDetSuppressed,
                     sizeReclassified = sizeReclassified,
                     softRescued = softRescued,
                     temporalRescued = 0,
                     transformerConfirmed = transformerConfirmed,
                     transformerRescued = transformerRescued,
+                    transformerSuppressedFp = transformerSuppressedFp,
                     bypassedForResourceBudget = !lowResourceAvailable,
                 ),
             )
@@ -230,8 +260,9 @@ class HybridVisionVerifier(
             if (matchedPrev) temporalRescued++
         }
 
-        val dedupedFinal = dedupCrossClass(finalList)
-        crossClassDeduped += finalList.size - dedupedFinal.size
+        val (dedupedFinal, dupRemoved, nestedRemoved) = dedupAndCleanMultiDets(finalList)
+        crossClassDeduped += dupRemoved
+        nestedMultiDetSuppressed += nestedRemoved
         prevFrameCandidates = nextTemporalCandidates.take(24)
 
         return HybridVerificationResult(
@@ -240,14 +271,55 @@ class HybridVisionVerifier(
                 horizonFiltered = horizonFiltered,
                 facadeFiltered = facadeFiltered,
                 crossClassDeduped = crossClassDeduped,
+                nestedMultiDetSuppressed = nestedMultiDetSuppressed,
                 sizeReclassified = sizeReclassified,
                 softRescued = softRescued,
                 temporalRescued = temporalRescued,
                 transformerConfirmed = transformerConfirmed,
                 transformerRescued = transformerRescued,
+                transformerSuppressedFp = transformerSuppressedFp,
                 bypassedForResourceBudget = false,
             ),
         )
+    }
+
+    private fun dedupAndCleanMultiDets(boxes: List<ObjectDetection>): Triple<List<ObjectDetection>, Int, Int> {
+        if (boxes.size <= 1) return Triple(boxes, 0, 0)
+        val sorted = boxes.sortedByDescending { it.confidence }
+        val kept = ArrayList<ObjectDetection>(sorted.size)
+        var dupRemoved = 0
+        var nestedRemoved = 0
+        for (cand in sorted) {
+            if (kept.any { cand.iou(it) > config.crossClassDedupIou }) {
+                dupRemoved++
+                continue
+            }
+            if (config.suppressNestedSplitDuplicates) {
+                val candArea = max(1.0, cand.width * cand.height)
+                val isNestedSplit = kept.any { parent ->
+                    val parentArea = max(1.0, parent.width * parent.height)
+                    candArea < 0.60 * parentArea &&
+                        cand.confidence < parent.confidence - 0.12 &&
+                        boxIoA(cand, parent) >= 0.78
+                }
+                if (isNestedSplit) {
+                    nestedRemoved++
+                    continue
+                }
+            }
+            kept += cand
+        }
+        return Triple(kept, dupRemoved, nestedRemoved)
+    }
+
+    private fun boxIoA(inner: ObjectDetection, outer: ObjectDetection): Double {
+        val ix1 = max(inner.left, outer.left)
+        val iy1 = max(inner.top, outer.top)
+        val ix2 = min(inner.right, outer.right)
+        val iy2 = min(inner.bottom, outer.bottom)
+        val inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+        val innerArea = max(1e-6, inner.width * inner.height)
+        return inter / innerArea
     }
 
     private fun isEdgeClippedFacadeFalsePositive(

@@ -48,7 +48,7 @@ class TransformerAuditor(
     private val numThreads: Int = 2,
     private val intervalMillis: Long = 900L,
     private val ttlMillis: Long = 1_200L,
-    private val scoreThreshold: Double = 0.32,
+    private val scoreThreshold: Double = 0.25,
 ) {
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { r ->
@@ -161,12 +161,15 @@ class TransformerAuditor(
         return dets
     }
 
-    /** Returns latest Transformer audit detections if within TTL, else empty. */
-    fun freshDetections(): List<ObjectDetection> {
-        if (closed.get() || latestDetections.isEmpty()) return emptyList()
+    /** Returns latest Transformer audit detections if within TTL, else null when no fresh audit exists. */
+    fun freshAuditSnapshot(): List<ObjectDetection>? {
+        if (closed.get() || latestDetectionsElapsedMs == 0L) return null
         val age = SystemClock.elapsedRealtime() - latestDetectionsElapsedMs
-        return if (age in 0..ttlMillis) latestDetections else emptyList()
+        return if (age in 0..ttlMillis) latestDetections else null
     }
+
+    /** Returns latest Transformer audit detections if within TTL, else empty. */
+    fun freshDetections(): List<ObjectDetection> = freshAuditSnapshot().orEmpty()
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
