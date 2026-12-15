@@ -205,19 +205,28 @@ class VisionDecodersTest {
         assertEquals("car", auditDets[0].label)
 
         val verifier = HybridVisionVerifier(VisionConfig())
-        // YOLO only saw a weak box (0.16) at center and completely missed the right-side distant car
+        // 1. Weak YOLO box at center (0.16) -> confirmed by Transformer
         val weakCenter = ObjectDetection("car", 0.16, 288.0, 200.0, 352.0, 244.0)
+        // 2. Newly-appearing moderate YOLO false positive on left roadside (0.35, no Transformer support) -> suppressed!
+        val freshFalsePositive = ObjectDetection("car", 0.35, 30.0, 210.0, 80.0, 250.0)
+        // 3. Nested split multi-detection box inside a larger high-confidence truck (0.52 inside 0.85) -> suppressed!
+        val bigTruck = ObjectDetection("truck", 0.85, 110.0, 170.0, 240.0, 300.0)
+        val nestedCab = ObjectDetection("car", 0.52, 125.0, 195.0, 190.0, 265.0)
+
         val fused = verifier.verify(
-            rawDetections = listOf(weakCenter),
+            rawDetections = listOf(weakCenter, freshFalsePositive, bigTruck, nestedCab),
             imageWidth = 640,
             imageHeight = 360,
             lumaImage = null,
             lowResourceAvailable = true,
             extraAuditDetections = auditDets,
+            auditAvailable = true,
         )
         assertEquals(1, fused.stats.transformerConfirmed)
         assertEquals(1, fused.stats.transformerRescued)
-        assertEquals(2, fused.detections.size)
+        assertEquals(1, fused.stats.transformerSuppressedFp)
+        assertEquals(1, fused.stats.nestedMultiDetSuppressed)
+        assertEquals(3, fused.detections.size) // center car + rescued right car + big truck
     }
 
     @Test

@@ -255,15 +255,15 @@ class VehicleDetector(
                     }
                     val raw = runInferenceLocked(interp, backend, bitmap, fetchThreshold)
                     if (backend != VehicleDetectorBackend.EFFICIENTDET_LITE0 && hybridVerifierEnabled) {
-                        val auditDets = if (budgetOk && transformerAuditorEnabled) {
+                        val auditSnapshot = if (budgetOk && transformerAuditorEnabled) {
                             if (!transformerAuditor.ready) {
                                 transformerAuditor.initializeAsync()
                             } else {
                                 transformerAuditor.submitFrameAsync(bitmap)
                             }
-                            transformerAuditor.freshDetections()
+                            transformerAuditor.freshAuditSnapshot()
                         } else {
-                            emptyList()
+                            null
                         }
                         val verified = hybridVerifier.verify(
                             rawDetections = raw,
@@ -271,7 +271,8 @@ class VehicleDetector(
                             imageHeight = bitmap.height,
                             lumaImage = lumaImage,
                             lowResourceAvailable = budgetOk,
-                            extraAuditDetections = auditDets,
+                            extraAuditDetections = auditSnapshot.orEmpty(),
+                            auditAvailable = auditSnapshot != null,
                         )
                         hybridStats = verified.stats
                         verified.detections
