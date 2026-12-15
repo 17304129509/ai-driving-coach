@@ -16,19 +16,22 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.yujian.core.domain.model.VisionModelState
 import com.yujian.core.domain.model.VisionSample
-import com.yujian.core.domain.vision.LaneDetector
 import com.yujian.core.domain.vision.LeadVehicleTracker
+import com.yujian.drive.vision.HybridLaneDetector
 import com.yujian.drive.vision.LumaConverter
 import com.yujian.drive.vision.VehicleDetector
+import com.yujian.drive.vision.VehicleDetectorBackend
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * CameraX analysis pipeline: YUV frame -> luminance/lane detection -> TFLite car
- * boxes -> tracked following distance. VideoCapture is optional and falls back to
- * analysis-only if the device cannot bind both use cases.
+ * CameraX analysis pipeline: YUV frame -> Hybrid LiteRT/geometric lane detection ->
+ * switchable TFLite vehicle detector (YOLO26n / YOLO11n / EfficientDet-Lite0) ->
+ * tracked following distance. VideoCapture is optional and falls back to analysis-only
+ * if the device cannot bind both use cases.
  */
 class CameraAnalyser(
     private val context: Context,
@@ -36,14 +39,15 @@ class CameraAnalyser(
     private val onVision: (VisionSample) -> Unit,
     private val speedProvider: () -> Double,
     private val onStatus: (String?) -> Unit,
+    preferredVehicleBackend: VehicleDetectorBackend = VehicleDetectorBackend.YOLO11N,
 ) {
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val analyserExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "yujian-vision").apply { priority = Thread.NORM_PRIORITY - 1 }
     }
-    private val laneDetector = LaneDetector()
+    private val laneDetector = HybridLaneDetector(context)
     private val tracker = LeadVehicleTracker()
-    private val vehicleDetector = VehicleDetector(context)
+    private val vehicleDetector = VehicleDetector(context, preferredBackend = preferredVehicleBackend)
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageAnalysis: ImageAnalysis? = null
@@ -56,13 +60,30 @@ class CameraAnalyser(
     private val stopped = AtomicBoolean(false)
     private var lastStatus: String? = null
 
+    fun vehicleStatus() = vehicleDetector.status.value
+
+    fun laneStatus() = laneDetector.status.value
+
+    fun switchVehicleBackend(backend: VehicleDetectorBackend) = vehicleDetector.switchBackend(backend)
+
+    fun setNeuralLaneEnabled(enabled: Boolean) = laneDetector.setNeuralEnabled(enabled)
+
     fun start(videoEnabled: Boolean): Boolean {
         if (stopped.get()) return false
         if (running.get()) return true
-        vehicleDetector.initialize()
-        if (!vehicleDetector.available) {
-            lastStatus = "车辆识别模型未就绪，仅保留车道与 IMU"
+        lastStatus = "模型准备中..."
+        onStatus(lastStatus)
+        vehicleDetector.initializeAsync { status ->
+            if (stopped.get()) return@initializeAsync
+            lastStatus = when (status.state) {
+                VisionModelState.READY -> null
+                VisionModelState.FALLBACK -> status.fallbackReason ?: "已回退至 ${status.modelVersion}"
+                VisionModelState.UNAVAILABLE -> "车辆识别模型未就绪，仅保留车道与 IMU"
+                else -> lastStatus
+            }
+            onStatus(lastStatus)
         }
+        laneDetector.initializeAsync()
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             if (stopped.get()) return@addListener
@@ -132,8 +153,11 @@ class CameraAnalyser(
             recorder = null
             runCatching { cameraProvider?.unbindAll() }
             cameraProvider = null
-            // The native detector must outlive any inference already on the frame executor.
-            analyserExecutor.execute(vehicleDetector::close)
+            // The native detectors must outlive any inference already on the frame executor.
+            analyserExecutor.execute {
+                vehicleDetector.close()
+                laneDetector.close()
+            }
             analyserExecutor.shutdown()
         }
         return videoFile?.takeIf { it.exists() && it.length() > 0 }?.absolutePath
@@ -160,26 +184,40 @@ class CameraAnalyser(
             bitmap = image.toBitmap()
             prepared = LumaConverter.prepare(bitmap, 320, 180)
             val luma = LumaConverter.toLuma(prepared)
-            val lane = laneDetector.detect(luma, timestamp)
+            val lane = laneDetector.detect(prepared, luma, timestamp)
             frameCounter++
-            val detections = if (frameCounter % 2 == 0 || !vehicleDetector.available) {
-                vehicleDetector.detect(prepared)
+            val detMeta = if (frameCounter % 2 == 0 || !vehicleDetector.available) {
+                vehicleDetector.detectWithMeta(bitmap, lumaImage = luma, lowResourceAvailable = true)
             } else {
-                emptyList()
+                null
             }
+            val detections = detMeta?.detections.orEmpty()
+            val vStatus = vehicleDetector.status.value
             val lead = tracker.update(
                 timestampMillis = timestamp,
                 detections = detections,
                 lane = lane,
                 speedMps = speedProvider(),
-                imageWidth = prepared.width,
-                imageHeight = prepared.height,
+                imageWidth = bitmap.width,
+                imageHeight = bitmap.height,
+                modelVersion = detMeta?.modelVersion ?: vStatus.modelVersion,
+                fallbackReason = detMeta?.fallbackReason ?: vStatus.fallbackReason,
             )
             val vision = VisionSample(
                 timestampMillis = timestamp,
                 lane = lane.takeIf { it.connected },
                 lead = lead,
-                frameQuality = if (vehicleDetector.available) 0.8 else 0.55,
+                frameQuality = when (vStatus.state) {
+                    VisionModelState.READY -> 0.85
+                    VisionModelState.FALLBACK -> 0.72
+                    VisionModelState.PREPARING -> 0.60
+                    else -> 0.50
+                },
+                detectorModelVersion = vStatus.modelVersion,
+                laneModelVersion = lane.modelVersion,
+                detectorState = vStatus.state,
+                fallbackReason = vStatus.fallbackReason ?: lane.fallbackReason,
+                inferenceLatencyMs = detMeta?.latencyMs ?: vStatus.lastInferenceMs,
             )
             if (running.get()) onVision(vision)
         } catch (_: Exception) {

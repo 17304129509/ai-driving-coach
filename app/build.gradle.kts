@@ -133,7 +133,7 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.tflite.task.vision)
+    implementation(libs.tflite.runtime)
     implementation(libs.baidu.location)
 
     testImplementation(libs.junit)
