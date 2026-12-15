@@ -140,6 +140,8 @@ class SceneEngine(
             congestion = if (navigation.congestion != CongestionLevel.UNKNOWN) navigation.congestion else snapshot.congestion,
             reasons = reasons,
             source = if (navigation.source == ContextSource.BAIDU) ContextSource.BAIDU else snapshot.source,
+            inferenceMode = if (explicitOverride) com.yujian.core.domain.model.SceneInferenceMode.NAVIGATION_OVERRIDE else snapshot.inferenceMode,
+            uncertain = if (explicitOverride) false else snapshot.uncertain,
         ).let { merged ->
             if (!explicitOverride && features != null && navigation.roadClass == RoadClass.UNKNOWN) {
                 merged.copy(confidence = snapshot.confidence)
