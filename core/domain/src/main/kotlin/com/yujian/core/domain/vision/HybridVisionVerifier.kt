@@ -5,6 +5,7 @@ import com.yujian.core.domain.model.VisionConfig
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -17,6 +18,8 @@ data class HybridVerifierConfig(
     val crossClassDedupIou: Double = 0.60,
     /** Minimum Sobel-like gradient energy inside candidate box to reject flat cast shadows / asphalt. */
     val minEdgeEnergy: Double = 18.0,
+    /** Reduced gradient energy threshold allowed when a weak candidate persists across 2 frames. */
+    val temporalPersistenceEdgeFactor: Double = 0.55,
     /** Enable 3D physical-size class correction (prevents sedans misread as Truck/Bus). */
     val enable3dSizePrior: Boolean = true,
     /** Maximum height (m) for passenger car reclassification sanity check. */
@@ -24,7 +27,7 @@ data class HybridVerifierConfig(
     /** Maximum frontal area (m^2) for passenger car reclassification sanity check. */
     val maxCarPhysAreaSqMeters: Double = 6.8,
     /** Auto-bypass soft-threshold image verification when inference latency exceeds this budget (ms). */
-    val maxLatencyBudgetMs: Double = 80.0,
+    val maxLatencyBudgetMs: Double = 110.0,
 )
 
 data class HybridVerificationStats(
@@ -32,6 +35,7 @@ data class HybridVerificationStats(
     val crossClassDeduped: Int = 0,
     val sizeReclassified: Int = 0,
     val softRescued: Int = 0,
+    val temporalRescued: Int = 0,
     val bypassedForResourceBudget: Boolean = false,
 )
 
@@ -58,6 +62,12 @@ class HybridVisionVerifier(
     private val visionConfig: VisionConfig = VisionConfig(),
     private val config: HybridVerifierConfig = HybridVerifierConfig(),
 ) {
+    private var prevFrameCandidates: List<ObjectDetection> = emptyList()
+
+    fun resetTemporalState() {
+        prevFrameCandidates = emptyList()
+    }
+
     fun verify(
         rawDetections: List<ObjectDetection>,
         imageWidth: Int,
@@ -66,6 +76,7 @@ class HybridVisionVerifier(
         lowResourceAvailable: Boolean = true,
     ): HybridVerificationResult {
         if (rawDetections.isEmpty() || imageWidth <= 0 || imageHeight <= 0) {
+            prevFrameCandidates = emptyList()
             return HybridVerificationResult(
                 detections = emptyList(),
                 stats = HybridVerificationStats(bypassedForResourceBudget = !lowResourceAvailable),
@@ -79,6 +90,7 @@ class HybridVisionVerifier(
         var sizeReclassified = 0
         var crossClassDeduped = 0
         var softRescued = 0
+        var temporalRescued = 0
 
         val primary = ArrayList<ObjectDetection>(rawDetections.size)
         val weak = ArrayList<ObjectDetection>()
@@ -105,6 +117,7 @@ class HybridVisionVerifier(
 
         // 3. Low-resource-gated soft-threshold rescue for distant / partially occluded vehicles
         if (!lowResourceAvailable || weak.isEmpty()) {
+            prevFrameCandidates = dedupedPrimary
             return HybridVerificationResult(
                 detections = dedupedPrimary,
                 stats = HybridVerificationStats(
@@ -112,6 +125,7 @@ class HybridVisionVerifier(
                     crossClassDeduped = crossClassDeduped,
                     sizeReclassified = sizeReclassified,
                     softRescued = 0,
+                    temporalRescued = 0,
                     bypassedForResourceBudget = !lowResourceAvailable,
                 ),
             )
@@ -119,18 +133,29 @@ class HybridVisionVerifier(
 
         val finalList = ArrayList<ObjectDetection>(dedupedPrimary.size + weak.size)
         finalList.addAll(dedupedPrimary)
+        val nextTemporalCandidates = ArrayList<ObjectDetection>(dedupedPrimary.size + weak.size)
+        nextTemporalCandidates.addAll(dedupedPrimary)
 
         for (wdet in weak.sortedByDescending { it.confidence }) {
             if (finalList.any { wdet.iou(it) > 0.40 }) continue
             val phys = estimatePhysicalSize(wdet, imageHeight, focalPx) ?: continue
             val (physW, physH, distM) = phys
-            // Enforce physically plausible vehicle footprint (0.7m..4.5m wide, 0.8m..4.4m tall, 4m..160m range)
+            // Enforce physically plausible vehicle footprint (0.65m..4.5m wide, 0.75m..4.4m tall, 4m..160m range)
             if (physW !in 0.65..4.5 || physH !in 0.75..4.4 || distM !in 4.0..160.0) continue
 
-            // Reject flat road/sky/shadow noise using fast gradient edge energy on luma frame
+            val matchedPrev = matchesPreviousFrame(wdet, prevFrameCandidates)
+            nextTemporalCandidates += wdet
+
+            // Reject flat road/sky/shadow noise using fast gradient edge energy on luma frame,
+            // allowing 2-frame temporally persistent candidates a gentler edge floor (adapted from hybrid_cv.py).
+            var rescuedByTemporal = false
             if (lumaImage != null) {
                 val edgeEnergy = computeBoxEdgeEnergy(wdet, imageWidth, imageHeight, lumaImage)
-                if (edgeEnergy < config.minEdgeEnergy) continue
+                if (edgeEnergy < config.minEdgeEnergy) {
+                    val temporalFloor = config.minEdgeEnergy * config.temporalPersistenceEdgeFactor
+                    if (!matchedPrev || edgeEnergy < temporalFloor) continue
+                    rescuedByTemporal = true
+                }
             }
 
             val (adjusted, changed) = apply3dSizePrior(wdet, imageHeight, focalPx)
@@ -139,7 +164,10 @@ class HybridVisionVerifier(
                 confidence = max(adjusted.confidence, config.primaryConfThreshold + 0.04),
             )
             softRescued++
+            if (rescuedByTemporal) temporalRescued++
         }
+
+        prevFrameCandidates = nextTemporalCandidates.take(24)
 
         return HybridVerificationResult(
             detections = finalList,
@@ -148,9 +176,23 @@ class HybridVisionVerifier(
                 crossClassDeduped = crossClassDeduped,
                 sizeReclassified = sizeReclassified,
                 softRescued = softRescued,
+                temporalRescued = temporalRescued,
                 bypassedForResourceBudget = false,
             ),
         )
+    }
+
+    private fun matchesPreviousFrame(cand: ObjectDetection, prev: List<ObjectDetection>): Boolean {
+        if (prev.isEmpty()) return false
+        val candCy = (cand.top + cand.bottom) * 0.5
+        val maxShift = max(12.0, 1.2 * max(cand.width, cand.height))
+        return prev.any { p ->
+            if (cand.iou(p) >= 0.25) return@any true
+            val prevCy = (p.top + p.bottom) * 0.5
+            val shift = hypot(cand.centreX - p.centreX, candCy - prevCy)
+            val widthRatio = cand.width / max(p.width, 1.0)
+            shift <= maxShift && widthRatio in 0.50..2.0
+        }
     }
 
     private fun dedupCrossClass(boxes: List<ObjectDetection>): List<ObjectDetection> {

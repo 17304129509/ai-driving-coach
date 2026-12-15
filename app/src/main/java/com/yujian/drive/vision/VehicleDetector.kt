@@ -1,5 +1,6 @@
 package com.yujian.drive.vision
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -94,6 +95,7 @@ data class VehicleDetectorStatus(
     val framesProcessed: Long = 0L,
     val nativeClasses: Int = 0,
     val retainedClasses: List<String> = listOf("car", "van", "bus", "truck", "motorcycle"),
+    val lastHybridActive: Boolean = false,
 )
 
 data class VehicleDetectionResult(
@@ -206,12 +208,21 @@ class VehicleDetector(
         if (closed.get()) return _status.value
         return synchronized(lock) {
             preferredBackend = target
+            hybridVerifier.resetTemporalState()
+            synchronized(latencyWindow) { latencyWindow.clear() }
             releaseInterpreterLocked()
             loadWithFallbackLocked(target)
         }
     }
 
     fun detect(bitmap: Bitmap): List<ObjectDetection> = detectWithMeta(bitmap).detections
+
+    private fun hasSystemResourceHeadroom(): Boolean {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return true
+        val memInfo = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        return !memInfo.lowMemory && memInfo.availMem >= 384L * 1024L * 1024L
+    }
 
     fun detectWithMeta(
         bitmap: Bitmap,
@@ -222,7 +233,8 @@ class VehicleDetector(
         val snap = _status.value
         val budgetOk = hybridVerifierEnabled &&
             lowResourceAvailable &&
-            (snap.p95InferenceMs == null || snap.p95InferenceMs <= hybridConfig.maxLatencyBudgetMs)
+            hasSystemResourceHeadroom() &&
+            (snap.p50InferenceMs == null || snap.p50InferenceMs <= hybridConfig.maxLatencyBudgetMs)
 
         var hybridStats: HybridVerificationStats? = null
         val detections = synchronized(lock) {
@@ -258,7 +270,7 @@ class VehicleDetector(
         }
         val latencyMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000.0
         if (available) {
-            recordLatency(latencyMs)
+            recordLatency(latencyMs, hybridActive = budgetOk && activeBackend != VehicleDetectorBackend.EFFICIENTDET_LITE0)
         }
         val latest = _status.value
         return VehicleDetectionResult(
@@ -635,7 +647,7 @@ class VehicleDetector(
         activeBackend = null
     }
 
-    private fun recordLatency(ms: Double) {
+    private fun recordLatency(ms: Double, hybridActive: Boolean = false) {
         synchronized(latencyWindow) {
             if (latencyWindow.size >= 60) latencyWindow.removeFirst()
             latencyWindow.addLast(ms)
@@ -648,6 +660,7 @@ class VehicleDetector(
                 p50InferenceMs = p50,
                 p95InferenceMs = p95,
                 framesProcessed = cur.framesProcessed + 1,
+                lastHybridActive = hybridActive,
             )
         }
     }

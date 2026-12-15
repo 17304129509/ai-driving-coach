@@ -58,3 +58,17 @@
 | `occlusion_cutin` | 40 | 18 (45.0%) | 40 (100.0%) | **40 (100.0%)** | **+55.0 pp** | 0 |
 
 - **不可判帧组 (`unjudgable`, n=30)**：几何法未知率 93.3%（误报 2 帧）；UFLD-Lite 未知率 **100.0%**（误报 **0** 帧）；混合方案未知率 **93.3%**（误报 **2** 帧）。
+
+## 5. Android 12 本地模拟器实跑基准（LiteRT + HybridCV 资源门控）
+
+通过 `app/src/androidTest/java/com/yujian/drive/vision/VisionModelsEmulatorTest.kt` 在本地 Android 模拟器（`emulator-5554`，设备型号 `PGT-AN00`，Android 12 / API 32，`x86_64`，4 vCPU / 3939 MB RAM，2 线程 XNNPACK）实跑打包后的 APK 与全部 4 个内置 `.tflite` 模型：
+
+| 模型 / 通道 | 启动耗时（冷 / 热切换） | Android 模拟器 P50 (ms) | Android 模拟器 P95 (ms) | Native Heap 增量 | 低负载 HybridCV 激活 / 高负载自动旁路 | 状态 |
+|---|---:|---:|---:|---:|---|---|
+| `yolo11n_road8_int8.tflite`（默认） | 40 ms / — | **103.44 ms** | **107.66 ms** | +54.1 MB | 低负载自动激活（`true`） / 高负载自动旁路（`bypassed=true`） | **PASS（≤120 ms）** |
+| `yolo26n_road8_int8.tflite`（免 NMS） | — / 26 ms | **99.02 ms** | **103.46 ms** | +1.3 MB（复用后） | 低负载自动激活（`true`） / 高负载自动旁路（`bypassed=true`） | **PASS（≤120 ms）** |
+| `efficientdet_lite0.tflite`（基线） | — / 19 ms | **30.14 ms** | **32.25 ms** | -24.9 MB（释放大模型后） | 基线不启用 HybridCV | **PASS** |
+| `ufld_lite_int8.tflite`（M16 车道线） | < 40 ms | **3.28 ms** | **4.94 ms** | — | 18/18 帧神经直出；全黑不可判帧安全输出 `UNKNOWN`；手动关神经即回退 `GEOMETRIC` | **PASS（≤20 ms）** |
+
+- **混合方法资源门控验证（参考 `TrafficProject-Backend/yolobase/hybrid_cv.py`）**：已集成地平线物理门控、单目 3D 尺寸类别修正、跨类去重、Sobel 梯度能量软阈值挽救与**双帧时序持续性（2-frame temporal persistence）**；端侧同时检查 `lowResourceAvailable`（非省电模式）、`ActivityManager.MemoryInfo`（非低内存且可用 RAM ≥ 384 MB）以及稳态中位延迟 `p50 ≤ 110 ms`，任一条件不满足即自动旁路软阈值扫描，保证流畅性。
+- **说明**：上述为本地 Android 12 x86_64 模拟器实跑结果（已实测通过 `<= 120 ms` 实时预算）；实体 ARM 真机续航温升与实车上路录像仍标为「待真机上路复核」。

@@ -175,4 +175,38 @@ class VisionDecodersTest {
         assertEquals(0, highLoadResult.stats.softRescued)
         assertEquals(1, highLoadResult.detections.size)
     }
+
+    @Test
+    fun hybridVerifier_twoFrameTemporalPersistenceRescuesLowContrastDistantVehicle() {
+        val visionConfig = VisionConfig()
+        val verifier = HybridVisionVerifier(visionConfig)
+        val w = 320
+        val h = 180
+        val focal = LeadVehicleGeometry.focalLengthPx(w, visionConfig.cameraHorizontalFovDegrees)
+        val horizon = h * visionConfig.horizonRatio
+        val dist55 = 55.0
+        val bot = horizon + focal * visionConfig.cameraHeightMeters / dist55
+        val boxH = focal * 1.55 / dist55
+        val boxW = focal * 1.85 / dist55
+        val det = ObjectDetection("car", 0.15, 160 - boxW / 2, bot - boxH, 160 + boxW / 2, bot)
+
+        // Subtle contrast (~13 edge energy: below single-frame minEdgeEnergy=18, above temporal floor 9.9)
+        // Use 2px-wide vertical stripes so central difference |I(x+1) - I(x-1)| = 13 at every pixel
+        val data = ByteArray(w * h) { 80 }
+        for (y in (bot - boxH).toInt().coerceAtLeast(1)..bot.toInt().coerceAtMost(h - 2)) {
+            for (x in (160 - boxW / 2).toInt().coerceAtLeast(1)..(160 + boxW / 2).toInt().coerceAtMost(w - 2)) {
+                data[y * w + x] = if ((x / 2) % 2 == 0) 93.toByte() else 80.toByte()
+            }
+        }
+        val luma = com.yujian.core.domain.model.LumaImage(w, h, data)
+
+        // Frame 1: single frame with weak contrast is held back (rejects single-frame flicker)
+        val f1 = verifier.verify(listOf(det), w, h, luma, lowResourceAvailable = true)
+        assertEquals(0, f1.detections.size)
+
+        // Frame 2: same candidate persists -> rescued via 2-frame temporal persistence
+        val f2 = verifier.verify(listOf(det), w, h, luma, lowResourceAvailable = true)
+        assertEquals(1, f2.detections.size)
+        assertEquals(1, f2.stats.temporalRescued)
+    }
 }
