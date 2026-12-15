@@ -29,6 +29,8 @@
   - 来源：TensorFlow 官方 Task Library 示例模型（EfficientDet-Lite0，COCO 80 类，Apache-2.0），保留 `car/truck/bus/motorcycle`。
 - `app/src/main/assets/ufld_lite_int8.tflite`（M16 车道线模型，3.24 MB，全 INT8 量化）
   - 架构参考：Ultra-Fast-Lane-Detection 行锚分类框架（Qin et al., ECCV 2020, MIT License），轻量深度可分离卷积骨干自训，失败自动回退纯 Kotlin 几何车道检测。
+- `app/src/main/assets/dfine_nano_veh_int8.tflite`（Slow-Fast 低频移动端 Transformer 审计器，4.34 MB，W8-DRQ INT8 纯 LiteRT 内建算子）
+  - 来源：D-FINE-Nano (`ustc-community/dfine-nano-coco`, 3.77M 参数, **Apache-2.0 License**)，导出时将 `F.grid_sample` 与编码器 Top-300 `gather` 替换为纯内建双线性 1D `GATHER` 并冻结静态 2D 位置编码，保留 4 类机动车（`car/motorcycle/bus/truck`），严格在快速 YOLO 就绪后异步低频（~1 Hz）懒加载，零冷启动影响。
 - 所有模型均随 APK 离线打包，不联网下载，不用于人脸、车牌或身份识别。
 
 ## 字体

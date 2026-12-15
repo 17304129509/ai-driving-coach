@@ -148,24 +148,40 @@ class VisionDecodersTest {
         val dupVan = ObjectDetection("van", 0.55, 41.0, bot20 - h20, 41.0 + w20, bot20)
         // 3. Soft-confidence distant car at 40 m with real edge texture
         val softDistant = ObjectDetection("car", 0.16, 160 - boxW40 / 2, bot40 - boxH40, 160 + boxW40 / 2, bot40)
+        // 4. Giant border-touching storefront false positive (should be dropped!)
+        val facadeFp = ObjectDetection("bus", 0.76, 0.0, 0.0, 50.0, h * 0.92)
 
-        val lowResResult = verifier.verify(
-            rawDetections = listOf(skyFp, misreadTruck, dupVan, softDistant),
+        // Frame 1 without Transformer: single-frame weak candidate is NOT blindly rescued (eliminates tree FP!)
+        val frame1 = verifier.verify(
+            rawDetections = listOf(skyFp, misreadTruck, dupVan, softDistant, facadeFp),
             imageWidth = w,
             imageHeight = h,
             lumaImage = luma,
             lowResourceAvailable = true,
         )
-        assertEquals(1, lowResResult.stats.horizonFiltered)
-        assertEquals(1, lowResResult.stats.crossClassDeduped)
-        assertEquals(1, lowResResult.stats.sizeReclassified)
-        assertEquals(1, lowResResult.stats.softRescued)
-        assertEquals(2, lowResResult.detections.size)
-        assertTrue(lowResResult.detections.all { it.label == "car" })
+        assertEquals(1, frame1.stats.horizonFiltered)
+        assertEquals(1, frame1.stats.facadeFiltered)
+        assertEquals(1, frame1.stats.crossClassDeduped)
+        assertEquals(1, frame1.stats.sizeReclassified)
+        assertEquals(0, frame1.stats.softRescued)
+        assertEquals(1, frame1.detections.size)
 
-        // Under high load (lowResourceAvailable = false), soft rescue is cleanly bypassed
+        // Frame 2: same distant candidate persists across 2 frames -> rescued cleanly!
+        val frame2 = verifier.verify(
+            rawDetections = listOf(skyFp, misreadTruck, dupVan, softDistant, facadeFp),
+            imageWidth = w,
+            imageHeight = h,
+            lumaImage = luma,
+            lowResourceAvailable = true,
+        )
+        assertEquals(1, frame2.stats.softRescued)
+        assertEquals(1, frame2.stats.temporalRescued)
+        assertEquals(2, frame2.detections.size)
+        assertTrue(frame2.detections.all { it.label == "car" })
+
+        // Under high load (lowResourceAvailable = false), CV-only soft rescue is cleanly bypassed
         val highLoadResult = verifier.verify(
-            rawDetections = listOf(skyFp, misreadTruck, dupVan, softDistant),
+            rawDetections = listOf(skyFp, misreadTruck, dupVan, softDistant, facadeFp),
             imageWidth = w,
             imageHeight = h,
             lumaImage = luma,
@@ -174,6 +190,34 @@ class VisionDecodersTest {
         assertTrue(highLoadResult.stats.bypassedForResourceBudget)
         assertEquals(0, highLoadResult.stats.softRescued)
         assertEquals(1, highLoadResult.detections.size)
+    }
+
+    @Test
+    fun dfineDecoderAndSlowFastFusion_confirmWeakAndRescueMissedVehicles() {
+        val rows = arrayOf(
+            // [cx, cy, w, h, p_car, p_motorcycle, p_bus, p_truck]
+            floatArrayOf(0.50f, 0.62f, 0.10f, 0.12f, 0.72f, 0.01f, 0.02f, 0.05f), // car
+            floatArrayOf(0.505f, 0.62f, 0.10f, 0.12f, 0.10f, 0.01f, 0.02f, 0.50f), // overlapping duplicate truck -> deduped
+            floatArrayOf(0.75f, 0.65f, 0.08f, 0.10f, 0.58f, 0.01f, 0.01f, 0.02f), // distant missed car
+        )
+        val auditDets = DfinePostProcessor.decode(rows, sourceWidth = 640, sourceHeight = 360, scoreThreshold = 0.35)
+        assertEquals(2, auditDets.size)
+        assertEquals("car", auditDets[0].label)
+
+        val verifier = HybridVisionVerifier(VisionConfig())
+        // YOLO only saw a weak box (0.16) at center and completely missed the right-side distant car
+        val weakCenter = ObjectDetection("car", 0.16, 288.0, 200.0, 352.0, 244.0)
+        val fused = verifier.verify(
+            rawDetections = listOf(weakCenter),
+            imageWidth = 640,
+            imageHeight = 360,
+            lumaImage = null,
+            lowResourceAvailable = true,
+            extraAuditDetections = auditDets,
+        )
+        assertEquals(1, fused.stats.transformerConfirmed)
+        assertEquals(1, fused.stats.transformerRescued)
+        assertEquals(2, fused.detections.size)
     }
 
     @Test
@@ -190,12 +234,12 @@ class VisionDecodersTest {
         val boxW = focal * 1.85 / dist55
         val det = ObjectDetection("car", 0.15, 160 - boxW / 2, bot - boxH, 160 + boxW / 2, bot)
 
-        // Subtle contrast (~13 edge energy: below single-frame minEdgeEnergy=18, above temporal floor 9.9)
-        // Use 2px-wide vertical stripes so central difference |I(x+1) - I(x-1)| = 13 at every pixel
+        // Subtle contrast (~16 edge energy: below single-frame minEdgeEnergy=22, above temporal floor 14.3)
+        // Use 2px-wide vertical stripes so central difference |I(x+1) - I(x-1)| = 16 at every pixel
         val data = ByteArray(w * h) { 80 }
         for (y in (bot - boxH).toInt().coerceAtLeast(1)..bot.toInt().coerceAtMost(h - 2)) {
             for (x in (160 - boxW / 2).toInt().coerceAtLeast(1)..(160 + boxW / 2).toInt().coerceAtMost(w - 2)) {
-                data[y * w + x] = if ((x / 2) % 2 == 0) 93.toByte() else 80.toByte()
+                data[y * w + x] = if ((x / 2) % 2 == 0) 96.toByte() else 80.toByte()
             }
         }
         val luma = com.yujian.core.domain.model.LumaImage(w, h, data)
