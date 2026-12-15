@@ -2,6 +2,7 @@ package com.yujian.drive.ui.screens.trip
 
 
 import android.content.Intent
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,12 +52,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected as semanticSelected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.yujian.core.data.settings.AppSettings
+import com.yujian.core.domain.explain.AiFeatureFlags
+import com.yujian.core.domain.explain.AiGenerationSource
+import com.yujian.core.domain.explain.EventExplanationResult
+import com.yujian.core.domain.explain.ExplanationContext
 import com.yujian.core.domain.model.AnalyzedTrip
 import com.yujian.core.domain.model.DrivingEvent
 import com.yujian.core.domain.model.EventType
@@ -65,7 +75,9 @@ import com.yujian.core.domain.model.PromptAction
 import com.yujian.core.domain.model.PromptRecord
 import com.yujian.core.domain.model.TripSource
 import com.yujian.drive.data.AppContainer
+import com.yujian.drive.ui.components.AiCapabilitiesDetailContent
 import com.yujian.drive.ui.components.ConfidenceMeter
+import com.yujian.drive.ui.components.EventEvidenceBar
 import com.yujian.drive.ui.components.Pill
 import com.yujian.drive.ui.components.RouteCanvas
 import com.yujian.drive.ui.components.SceneChip
@@ -83,6 +95,8 @@ import com.yujian.drive.ui.formatSpeedKph
 import com.yujian.drive.ui.formatTime
 import com.yujian.drive.ui.theme.LocalYujianPalette
 import com.yujian.drive.ui.vm.TripDetailViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,11 +108,14 @@ fun TripDetailScreen(
 ) {
     val vm: TripDetailViewModel = viewModel(factory = TripDetailViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
+    val settings by container.settingsRepository.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val palette = LocalYujianPalette.current
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var selectedEventId by remember { mutableStateOf<String?>(null) }
+    var showAiCapabilities by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val aiSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     LaunchedEffect(tripId) { vm.load(tripId) }
     LaunchedEffect(state.message) {
@@ -110,6 +127,46 @@ fun TripDetailScreen(
 
     val trip = state.trip
     val selectedEvent = trip?.events?.firstOrNull { it.id == selectedEventId }
+    var aiResult by remember(selectedEvent?.id) { mutableStateOf<EventExplanationResult?>(null) }
+
+    LaunchedEffect(
+        selectedEvent?.id,
+        selectedEvent?.feedback?.verdict,
+        settings.aiMasterEnabled,
+        settings.aiEventExplainEnabled,
+        settings.aiProxyBaseUrl,
+    ) {
+        val currentEvent = selectedEvent
+        val currentTrip = trip
+        if (currentEvent == null || currentTrip == null || currentEvent.replay != null) {
+            aiResult = null
+            return@LaunchedEffect
+        }
+        if (!settings.aiMasterEnabled || !settings.aiEventExplainEnabled) {
+            aiResult = null
+            return@LaunchedEffect
+        }
+        val flags = AiFeatureFlags(
+            masterEnabled = settings.aiMasterEnabled,
+            eventExplanationEnabled = settings.aiEventExplainEnabled,
+            weeklyReportSummaryEnabled = settings.aiWeeklySummaryEnabled,
+        )
+        val expContext = ExplanationContext(
+            event = currentEvent,
+            scene = currentEvent.scene,
+            timeLabel = formatTime(currentEvent.startMillis),
+            repeatedThisWeek = currentTrip.events.count { it.type == currentEvent.type },
+        )
+        aiResult = withContext(Dispatchers.IO) {
+            container.aiCoachingService.explainEvent(
+                context = expContext,
+                driverKey = "local-driver",
+                source = currentTrip.source,
+                correctionVersion = if (currentEvent.feedback != null) 1 else 0,
+                flags = flags,
+            )
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(palette.background)) {
         Column(Modifier.fillMaxSize()) {
@@ -307,13 +364,29 @@ fun TripDetailScreen(
         ) {
             EventSheetContent(
                 event = selectedEvent,
+                tripSource = checkNotNull(trip).source,
                 prompt = state.prompts.firstOrNull { it.eventId == selectedEvent.id },
                 tripStart = checkNotNull(trip).startedAtMillis,
+                aiResult = aiResult,
                 feedbackBusy = state.isLoading,
                 onFeedback = { verdict ->
                     vm.submitFeedback(selectedEvent.id, verdict)
                 },
+                onOpenAiCapabilities = { showAiCapabilities = true },
                 onClose = { selectedEventId = null },
+            )
+        }
+    }
+
+    if (showAiCapabilities) {
+        ModalBottomSheet(
+            onDismissRequest = { showAiCapabilities = false },
+            sheetState = aiSheetState,
+            containerColor = palette.surface,
+        ) {
+            AiCapabilitiesDetailContent(
+                settings = settings,
+                onClose = { showAiCapabilities = false },
             )
         }
     }
@@ -548,16 +621,142 @@ private fun metricLine(event: DrivingEvent): String = when {
 @Composable
 private fun EventSheetContent(
     event: DrivingEvent,
+    tripSource: TripSource,
     prompt: PromptRecord?,
     tripStart: Long,
+    aiResult: EventExplanationResult?,
     feedbackBusy: Boolean,
     onFeedback: (FeedbackVerdict) -> Unit,
+    onOpenAiCapabilities: () -> Unit,
     onClose: () -> Unit,
 ) {
     val palette = LocalYujianPalette.current
     val color = eventColor(event.type)
-    val explanation = event.explanation
+    val explanation = aiResult?.explanation ?: event.explanation
+    val explanationSource = aiResult?.generationSource ?: AiGenerationSource.LOCAL_TEMPLATE
     val replay = event.replay
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val explanationAndEvidence: @Composable () -> Unit = {
+        if (replay != null) {
+            ReplayEventEvidence(event, replay, prompt, tripStart)
+        } else {
+            ExplanationBlock("发生了什么", explanation?.whatHappened ?: "记录到一次${event.type.labelZh}。")
+            ExplanationBlock("为什么", explanation?.why ?: "需要更多上下文才能解释。")
+            ExplanationBlock("你做了什么", explanation?.whatYouDid ?: "没有足够的横向数据判断。", color = palette.positive)
+            ExplanationBlock("下次怎么做", explanation?.nextAction ?: "保持 2 秒车距，提前松油。", color = palette.accent)
+        }
+
+        explanation?.evidenceLine?.takeIf { it.isNotBlank() }?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textTertiary,
+            )
+        }
+        explanation?.confidenceNote?.let {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.surfaceElevated)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(Icons.Rounded.Info, null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(it, style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+            }
+        }
+        aiResult?.fallbackReason?.let { reason ->
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "文案说明：${reason.labelZh}",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textTertiary,
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        EventEvidenceBar(
+            event = event,
+            tripSource = tripSource,
+            prompt = prompt,
+            explanationSource = explanationSource,
+            onOpenAiCapabilities = onOpenAiCapabilities,
+        )
+    }
+
+    val feedbackControls: @Composable () -> Unit = {
+        Text(
+            "这条准不准？",
+            style = MaterialTheme.typography.titleSmall,
+            color = palette.textPrimary,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (replay == null) "反馈会改变下一次提醒的时机与通道，也会修正画像。"
+            else "纠正会更新回放周报，也可导出到电脑定位这条记录。",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textSecondary,
+        )
+        Spacer(Modifier.height(12.dp))
+        val verdicts = listOf(
+            FeedbackVerdict.RIGHT to "说得对",
+            FeedbackVerdict.TOO_EARLY to "太早",
+            FeedbackVerdict.TOO_NOISY to "太吵",
+            FeedbackVerdict.BAD_TIMING to "不合时宜",
+        ).filter { (verdict, _) -> replay == null || verdict != FeedbackVerdict.BAD_TIMING }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            verdicts.forEach { (verdict, label) ->
+                val isSelected = event.feedback?.verdict == verdict
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) color.copy(alpha = 0.18f) else palette.surfaceElevated)
+                        .semantics(mergeDescendants = true) {
+                            semanticSelected = isSelected
+                            contentDescription = "反馈选项：$label，${if (isSelected) "已选中" else "未选中"}"
+                        }
+                        .clickable(enabled = !feedbackBusy) { onFeedback(verdict) }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isSelected) color else palette.textSecondary,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        TextButton(enabled = !feedbackBusy, onClick = { onFeedback(FeedbackVerdict.WRONG_EVENT) }) {
+            Text(if (replay == null) "这不是我的习惯" else "不准确")
+        }
+        if (event.type == EventType.TAILGATING) {
+            listOf(FeedbackVerdict.WRONG_LEAD, FeedbackVerdict.WRONG_GAP, FeedbackVerdict.BAD_TIMING).forEach { verdict ->
+                if (replay != null || verdict != FeedbackVerdict.BAD_TIMING) {
+                    TextButton(enabled = !feedbackBusy, onClick = { onFeedback(verdict) }) { Text(verdict.labelZh) }
+                }
+            }
+        }
+        event.feedback?.let { feedback ->
+            Text(
+                text = "已反馈：${feedback.verdict.labelZh}",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.positive,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        if (event.type == EventType.TAILGATING) RoadCaseButton()
+        TextButton(onClick = onClose) { Text("收起", color = palette.textSecondary) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -602,101 +801,24 @@ private fun EventSheetContent(
         )
         Spacer(Modifier.height(18.dp))
 
-        if (replay != null) {
-            ReplayEventEvidence(event, replay, prompt, tripStart)
-        } else {
-            ExplanationBlock("发生了什么", explanation?.whatHappened ?: "记录到一次${event.type.labelZh}。")
-            ExplanationBlock("为什么", explanation?.why ?: "需要更多上下文才能解释。")
-            ExplanationBlock("你做了什么", explanation?.whatYouDid ?: "没有足够的横向数据判断。", color = palette.positive)
-            ExplanationBlock("下次怎么做", explanation?.nextAction ?: "保持 2 秒车距，提前松油。", color = palette.accent)
-        }
-
-        explanation?.evidenceLine?.takeIf { it.isNotBlank() }?.let {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = it,
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.textTertiary,
-            )
-        }
-        explanation?.confidenceNote?.let {
-            Spacer(Modifier.height(8.dp))
+        if (isLandscape) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.surfaceElevated)
-                    .padding(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                Icon(Icons.Rounded.Info, null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(it, style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
-            }
-        }
-
-        Spacer(Modifier.height(22.dp))
-        Text(
-            "这条准不准？",
-            style = MaterialTheme.typography.titleSmall,
-            color = palette.textPrimary,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            if (replay == null) "反馈会改变下一次提醒的时机与通道，也会修正画像。"
-            else "纠正会更新回放周报，也可导出到电脑定位这条记录。",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-        )
-        Spacer(Modifier.height(12.dp))
-        val verdicts = listOf(
-            FeedbackVerdict.RIGHT to "说得对",
-            FeedbackVerdict.TOO_EARLY to "太早",
-            FeedbackVerdict.TOO_NOISY to "太吵",
-            FeedbackVerdict.BAD_TIMING to "不合时宜",
-        ).filter { (verdict, _) -> replay == null || verdict != FeedbackVerdict.BAD_TIMING }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            verdicts.forEach { (verdict, label) ->
-                val selected = event.feedback?.verdict == verdict
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) color.copy(alpha = 0.18f) else palette.surfaceElevated)
-                        .clickable(enabled = !feedbackBusy) { onFeedback(verdict) }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) color else palette.textSecondary,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    )
+                Column(Modifier.weight(1.15f)) {
+                    explanationAndEvidence()
+                }
+                Column(Modifier.weight(0.85f)) {
+                    feedbackControls()
                 }
             }
+        } else {
+            explanationAndEvidence()
+            Spacer(Modifier.height(22.dp))
+            feedbackControls()
         }
-        Spacer(Modifier.height(10.dp))
-        TextButton(enabled = !feedbackBusy, onClick = { onFeedback(FeedbackVerdict.WRONG_EVENT) }) {
-            Text(if (replay == null) "这不是我的习惯" else "不准确")
-        }
-        if (event.type == EventType.TAILGATING) {
-            listOf(FeedbackVerdict.WRONG_LEAD, FeedbackVerdict.WRONG_GAP, FeedbackVerdict.BAD_TIMING).forEach { verdict ->
-                if (replay != null || verdict != FeedbackVerdict.BAD_TIMING) {
-                    TextButton(enabled = !feedbackBusy, onClick = { onFeedback(verdict) }) { Text(verdict.labelZh) }
-                }
-            }
-        }
-        event.feedback?.let { feedback ->
-            Text(
-                text = "已反馈：${feedback.verdict.labelZh}",
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.positive,
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        if (event.type == EventType.TAILGATING) RoadCaseButton()
-        TextButton(onClick = onClose) { Text("收起", color = palette.textSecondary) }
     }
 }
 

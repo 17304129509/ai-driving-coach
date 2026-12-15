@@ -6,12 +6,16 @@ import com.yujian.core.data.repository.HabitRepository
 import com.yujian.core.data.repository.ReportRepository
 import com.yujian.core.data.repository.TripRepository
 import com.yujian.core.data.settings.SettingsRepository
+import com.yujian.core.domain.explain.AiCoachingService
+import com.yujian.drive.ai.HttpAiProxyClient
 import com.yujian.drive.audio.VoiceCoach
 import com.yujian.drive.demo.DemoRunner
 import com.yujian.drive.demo.DemoSeeder
 import com.yujian.drive.feedback.Haptics
 import com.yujian.drive.session.TripCoordinator
 import com.yujian.drive.session.TripSessionStore
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 
 class AppContainer(private val context: Context) {
 
@@ -28,6 +32,18 @@ class AppContainer(private val context: Context) {
     }
 
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(context) }
+
+    val aiProxyClient: HttpAiProxyClient by lazy {
+        HttpAiProxyClient(
+            baseUrlProvider = {
+                runBlocking { settingsRepository.settings.first().aiProxyBaseUrl }
+            },
+        )
+    }
+
+    val aiCoachingService: AiCoachingService by lazy {
+        AiCoachingService(transport = aiProxyClient)
+    }
 
     val sessionStore: TripSessionStore by lazy { TripSessionStore() }
 

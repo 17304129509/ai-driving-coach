@@ -43,16 +43,19 @@ import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,6 +80,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yujian.core.domain.model.QuietMode
 import com.yujian.drive.BuildConfig
 import com.yujian.drive.data.AppContainer
+import com.yujian.drive.ui.components.AiAuthorizationSection
+import com.yujian.drive.ui.components.AiCapabilitiesDetailContent
 import com.yujian.drive.ui.components.NoticeBanner
 import com.yujian.drive.ui.components.Pill
 import com.yujian.drive.ui.components.YujianCard
@@ -86,6 +91,7 @@ import com.yujian.drive.ui.vm.SettingsViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     container: AppContainer,
@@ -102,6 +108,8 @@ fun SettingsScreen(
     var permissionTick by remember { mutableIntStateOf(0) }
     var showDeleteAll by remember { mutableStateOf(false) }
     var showDeleteDemo by remember { mutableStateOf(false) }
+    var showAiCapabilities by remember { mutableStateOf(false) }
+    val aiSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val settings = state.settings
     val hasLocation = remember(permissionTick) {
@@ -329,6 +337,17 @@ fun SettingsScreen(
                 }
             }
 
+            item { GroupLabel("AI 能力与隐私") }
+            item {
+                AiAuthorizationSection(
+                    settings = settings,
+                    onMasterChange = vm::setAiMasterEnabled,
+                    onEventExplainChange = vm::setAiEventExplainEnabled,
+                    onWeeklySummaryChange = vm::setAiWeeklySummaryEnabled,
+                    onOpenDetails = { showAiCapabilities = true },
+                )
+            }
+
             item { GroupLabel("数据与隐私") }
             item {
                 YujianCard(contentPadding = PaddingValues(0.dp)) {
@@ -431,6 +450,18 @@ fun SettingsScreen(
                 TextButton(onClick = { showDeleteDemo = false }) { Text("取消") }
             },
         )
+    }
+    if (showAiCapabilities) {
+        ModalBottomSheet(
+            onDismissRequest = { showAiCapabilities = false },
+            sheetState = aiSheetState,
+            containerColor = palette.surface,
+        ) {
+            AiCapabilitiesDetailContent(
+                settings = settings,
+                onClose = { showAiCapabilities = false },
+            )
+        }
     }
 }
 

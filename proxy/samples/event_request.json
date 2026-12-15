@@ -1,0 +1,17 @@
+{
+  "driverKey": "drv_hash_a1b2c3d4",
+  "source": "REAL",
+  "correctionVersion": 1,
+  "eventType": "TAILGATING",
+  "timeHeadwaySeconds": 0.68,
+  "timeToCollisionSeconds": 3.4,
+  "distanceMeters": 14.5,
+  "scene": "HIGHWAY",
+  "speedKph": 76.8,
+  "durationSeconds": 2.4,
+  "peakValue": 0.68,
+  "timeLabel": "晚高峰 18:20",
+  "driverActionObserved": null,
+  "repeatedThisWeek": 2,
+  "confidence": 0.84
+}
