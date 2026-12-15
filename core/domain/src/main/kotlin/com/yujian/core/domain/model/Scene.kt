@@ -66,6 +66,12 @@ data class SceneFeatures(
     val windowSeconds: Double,
 )
 
+enum class SceneInferenceMode(val labelZh: String) {
+    ONLINE_FORWARD("在线前向滤波"),
+    OFFLINE_VITERBI("离线维特比平滑"),
+    NAVIGATION_OVERRIDE("导航路型覆盖"),
+}
+
 data class SceneSnapshot(
     val timestampMillis: Long,
     val scene: RoadScene,
@@ -75,6 +81,10 @@ data class SceneSnapshot(
     val congestion: CongestionLevel = CongestionLevel.UNKNOWN,
     val reasons: List<String> = emptyList(),
     val source: ContextSource = ContextSource.OFFLINE_INFERENCE,
+    val inferenceMode: SceneInferenceMode = SceneInferenceMode.ONLINE_FORWARD,
+    val posteriorDistribution: Map<RoadScene, Double> = emptyMap(),
+    val uncertain: Boolean = false,
+    val modelVersion: String = "scene-hmm-6state-v1",
 )
 
 data class SceneSegment(

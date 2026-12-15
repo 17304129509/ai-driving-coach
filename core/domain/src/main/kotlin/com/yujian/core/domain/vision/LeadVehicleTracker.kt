@@ -38,6 +38,7 @@ data class ObjectDetection(
 object LeadVehicleGeometry {
     private val vehicleHeights = mapOf(
         "car" to 1.52,
+        "van" to 1.85,
         "truck" to 2.8,
         "bus" to 3.05,
         "motorcycle" to 1.2,
@@ -74,12 +75,18 @@ object LeadVehicleGeometry {
         return distance.takeIf { it.isFinite() && it in 1.5..160.0 }
     }
 
-    fun estimateDistance(
+    data class DistanceEstimate(
+        val distanceMeters: Double,
+        val agreement: Double,
+        val uncertaintyMeters: Double,
+    )
+
+    fun estimateDistanceDetailed(
         detection: ObjectDetection,
         imageHeight: Int,
         focalPx: Double,
         config: VisionConfig,
-    ): Pair<Double, Double>? {
+    ): DistanceEstimate? {
         val ground = distanceFromGround(
             detection.bottom,
             imageHeight,
@@ -91,14 +98,24 @@ object LeadVehicleGeometry {
         return when {
             ground != null && height != null -> {
                 val fused = ground * 0.68 + height * 0.32
-                val agreement = 1.0 - (abs(ground - height) / max(1.0, fused)).coerceIn(0.0, 1.0)
-                fused to agreement
+                val spread = abs(ground - height)
+                val agreement = 1.0 - (spread / max(1.0, fused)).coerceIn(0.0, 1.0)
+                val uncertainty = max(1.2, fused * 0.08 + spread * 0.45)
+                DistanceEstimate(fused, agreement, uncertainty)
             }
-            ground != null -> ground to 0.55
-            height != null -> height to 0.4
+            ground != null -> DistanceEstimate(ground, 0.55, max(1.8, ground * 0.14))
+            height != null -> DistanceEstimate(height, 0.40, max(2.2, height * 0.18))
             else -> null
         }
     }
+
+    fun estimateDistance(
+        detection: ObjectDetection,
+        imageHeight: Int,
+        focalPx: Double,
+        config: VisionConfig,
+    ): Pair<Double, Double>? = estimateDistanceDetailed(detection, imageHeight, focalPx, config)
+        ?.let { it.distanceMeters to it.agreement }
 }
 
 /**
@@ -149,6 +166,15 @@ class LeadVehicleTracker(
     private var lastSeenTimestamp = 0L
     private var trackAge = 0
     private var lastConfidence = 0.0
+    private var nextTrackId = 1L
+    private var currentTrackId: Long? = null
+    private var trackStartedMillis = 0L
+    private var lastDistanceErrorMeters: Double? = null
+    private var lastModelVersion: String? = null
+    private var lastFallbackReason: String? = null
+    private var lastSameLaneBasis: String? = null
+    private var lastDetectorLabel: String? = null
+    private var lastDetectorScore: Double? = null
 
     fun reset() {
         filter = null
@@ -157,6 +183,12 @@ class LeadVehicleTracker(
         lastSeenTimestamp = 0L
         trackAge = 0
         lastConfidence = 0.0
+        currentTrackId = null
+        trackStartedMillis = 0L
+        lastDistanceErrorMeters = null
+        lastSameLaneBasis = null
+        lastDetectorLabel = null
+        lastDetectorScore = null
     }
 
     fun update(
@@ -166,7 +198,11 @@ class LeadVehicleTracker(
         speedMps: Double,
         imageWidth: Int,
         imageHeight: Int,
+        modelVersion: String? = null,
+        fallbackReason: String? = null,
     ): LeadVehicleObservation? {
+        if (modelVersion != null) lastModelVersion = modelVersion
+        lastFallbackReason = fallbackReason
         val focalPx = LeadVehicleGeometry.focalLengthPx(imageWidth, config.cameraHorizontalFovDegrees)
         val candidate = detections
             .asSequence()
@@ -175,9 +211,9 @@ class LeadVehicleTracker(
             .filter { it.width >= 8.0 && it.height >= 6.0 }
             .filter { it.bottom > imageHeight * config.horizonRatio + 4.0 }
             .mapNotNull { detection ->
-                val distance = LeadVehicleGeometry.estimateDistance(detection, imageHeight, focalPx, config)
+                val estimate = LeadVehicleGeometry.estimateDistanceDetailed(detection, imageHeight, focalPx, config)
                     ?: return@mapNotNull null
-                val (d, agreement) = distance
+                val d = estimate.distanceMeters
                 if (d > config.maxPlausibleDistanceMeters) return@mapNotNull null
                 val laneCentre = laneCentrePixels(lane, focalPx, imageWidth, d)
                 val expectedWidthPx = config.assumedLaneWidthMeters * focalPx / d
@@ -186,8 +222,8 @@ class LeadVehicleTracker(
                 val widthPlausibility = (
                     1.0 - abs(detection.width - 1.8 * focalPx / d) / (1.2 * focalPx / d)
                     ).coerceIn(0.0, 1.0)
-                val score = overlap * 0.55 + agreement * 0.25 + widthPlausibility * 0.10 + detection.confidence * 0.10
-                TrackCandidate(detection, d, agreement, overlap, score)
+                val score = overlap * 0.55 + estimate.agreement * 0.25 + widthPlausibility * 0.10 + detection.confidence * 0.10
+                TrackCandidate(detection, d, estimate.agreement, estimate.uncertaintyMeters, overlap, score)
             }
             .filter { it.overlap > 0.12 }
             .maxByOrNull { it.score }
@@ -208,24 +244,49 @@ class LeadVehicleTracker(
                 return null
             }
             lastConfidence *= 0.92
-            return observation(filter, speedMps, lastConfidence * 0.7, candidate = null)
+            val coastError = (lastDistanceErrorMeters ?: 2.0) + 1.5 * staleSeconds
+            return observation(
+                filter = filter,
+                speedMps = speedMps,
+                confidence = lastConfidence * 0.7,
+                candidate = null,
+                targetSwitched = false,
+                distanceErrorMeters = coastError,
+                sameLaneBasis = "卡尔曼短时外推 (断检 ${"%.2f".format(staleSeconds)}s)",
+            )
         }
 
         val dt = if (lastTimestamp == 0L) 0.0 else ((now - lastTimestamp) / 1000.0).coerceIn(0.0, 0.5)
+        val prevDet = lastDetection
+        val prevFilter = filter
+        val maxPlausibleDeltaD = max(5.5, dt * 18.0 + 3.5)
+        val switched = prevFilter != null && prevDet != null && (
+            abs(candidate.distance - prevFilter.d) > maxPlausibleDeltaD ||
+                (prevDet.iou(candidate.detection) < 0.12 && abs(candidate.distance - prevFilter.d) > 3.5) ||
+                abs(candidate.detection.centreX - prevDet.centreX) > imageWidth * 0.25
+            )
+
         lastTimestamp = now
         lastSeenTimestamp = now
         lastDetection = candidate.detection
-        lastConfidence = candidate.detection.confidence
+        lastDetectorLabel = candidate.detection.label
+        lastDetectorScore = candidate.detection.confidence
+        lastDistanceErrorMeters = candidate.uncertaintyMeters
 
-        val existing = filter
-        if (existing == null) {
+        if (prevFilter == null || switched) {
             filter = Kalman1D(candidate.distance)
             trackAge = 1
+            currentTrackId = nextTrackId++
+            trackStartedMillis = now
         } else {
-            existing.predict(dt)
+            prevFilter.predict(dt)
             val measurementVariance = (1.0 + candidate.distance * 0.10) / max(0.2, candidate.agreement)
-            existing.update(candidate.distance, measurementVariance)
+            prevFilter.update(candidate.distance, measurementVariance)
             trackAge++
+            if (currentTrackId == null) {
+                currentTrackId = nextTrackId++
+                trackStartedMillis = now
+            }
         }
         val active = filter ?: return null
         val confidence = (
@@ -235,13 +296,25 @@ class LeadVehicleTracker(
                 min(1.0, trackAge / 6.0) * 0.10
             ).coerceIn(0.05, 0.96)
         lastConfidence = confidence
-        return observation(active, speedMps, confidence, candidate)
+        val laneRef = if (lane?.connected == true) "车道线中心参考 (${lane.source.labelZh})" else "画面中心轴先验"
+        val basis = "$laneRef · 同道重合 ${(candidate.overlap * 100).toInt()}% · 连续 $trackAge 帧"
+        lastSameLaneBasis = basis
+        return observation(
+            filter = active,
+            speedMps = speedMps,
+            confidence = confidence,
+            candidate = candidate,
+            targetSwitched = switched,
+            distanceErrorMeters = candidate.uncertaintyMeters,
+            sameLaneBasis = basis,
+        )
     }
 
     private data class TrackCandidate(
         val detection: ObjectDetection,
         val distance: Double,
         val agreement: Double,
+        val uncertaintyMeters: Double,
         val overlap: Double,
         val score: Double,
     )
@@ -251,6 +324,9 @@ class LeadVehicleTracker(
         speedMps: Double,
         confidence: Double,
         candidate: TrackCandidate?,
+        targetSwitched: Boolean,
+        distanceErrorMeters: Double,
+        sameLaneBasis: String,
     ): LeadVehicleObservation? {
         val distance = filter.d.takeIf { it.isFinite() && it > 0.5 } ?: return null
         val relativeSpeed = filter.v.takeIf { it.isFinite() }
@@ -260,6 +336,12 @@ class LeadVehicleTracker(
         } else {
             null
         }
+        val validDuration = if (trackStartedMillis > 0L && lastTimestamp >= trackStartedMillis) {
+            lastTimestamp - trackStartedMillis
+        } else {
+            0L
+        }
+        val calib = "单目先验 (机高 ${"%.2f".format(config.cameraHeightMeters)}m, 水平FOV ${"%.0f".format(config.cameraHorizontalFovDegrees)}°)"
         return LeadVehicleObservation(
             timestampMillis = lastTimestamp,
             distanceMeters = distance,
@@ -268,6 +350,16 @@ class LeadVehicleTracker(
             timeToCollisionSeconds = ttc,
             laneOverlap = candidate?.overlap ?: 0.5,
             confidence = confidence,
+            trackId = currentTrackId,
+            targetSwitched = targetSwitched,
+            detectorLabel = candidate?.detection?.label ?: lastDetectorLabel,
+            detectorScore = candidate?.detection?.confidence ?: lastDetectorScore,
+            distanceErrorMeters = distanceErrorMeters,
+            sameLaneBasis = sameLaneBasis,
+            calibrationCondition = calib,
+            validDurationMillis = validDuration,
+            modelVersion = lastModelVersion,
+            fallbackReason = lastFallbackReason,
         )
     }
 
@@ -286,6 +378,6 @@ class LeadVehicleTracker(
 
     private fun isVehicle(detection: ObjectDetection): Boolean {
         val label = detection.label.lowercase()
-        return label in setOf("car", "truck", "bus", "motorcycle", "vehicle")
+        return label in setOf("car", "van", "truck", "bus", "motorcycle", "vehicle")
     }
 }

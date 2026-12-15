@@ -20,6 +20,20 @@ class LumaImage(
     }
 }
 
+enum class LaneDetectionSource(val labelZh: String) {
+    LITERT_UFLD("LiteRT 车道线模型"),
+    GEOMETRIC("几何边缘回退"),
+    UNKNOWN("车道不可判断"),
+}
+
+enum class VisionModelState(val labelZh: String) {
+    UNINITIALIZED("未初始化"),
+    PREPARING("模型准备中"),
+    READY("运行正常"),
+    FALLBACK("已回退"),
+    UNAVAILABLE("模型不可用"),
+}
+
 data class LaneObservation(
     val timestampMillis: Long,
     val connected: Boolean,
@@ -31,6 +45,11 @@ data class LaneObservation(
     val confidence: Double,
     val leftConfidence: Double = confidence,
     val rightConfidence: Double = confidence,
+    val source: LaneDetectionSource = LaneDetectionSource.GEOMETRIC,
+    val modelVersion: String = "lane-geom-1.0",
+    val fallbackReason: String? = null,
+    val leftBoundaryNorm: List<Pair<Double, Double>> = emptyList(),
+    val rightBoundaryNorm: List<Pair<Double, Double>> = emptyList(),
 ) {
     companion object {
         val UNAVAILABLE = LaneObservation(
@@ -41,6 +60,8 @@ data class LaneObservation(
             headingErrorRad = null,
             curvaturePerMeter = null,
             confidence = 0.0,
+            source = LaneDetectionSource.UNKNOWN,
+            modelVersion = "lane-geom-1.0",
         )
     }
 }
@@ -55,6 +76,18 @@ data class LeadVehicleObservation(
     val laneOverlap: Double,
     val confidence: Double,
     val gapQuality: com.yujian.core.domain.replay.LiveGapQuality? = null,
+    val trackId: Long? = null,
+    val targetSwitched: Boolean = false,
+    val detectorLabel: String? = null,
+    /** Raw object-detector box confidence, kept separate from range error and fused confidence. */
+    val detectorScore: Double? = null,
+    /** Estimated monocular distance uncertainty in metres. */
+    val distanceErrorMeters: Double? = null,
+    val sameLaneBasis: String? = null,
+    val calibrationCondition: String? = null,
+    val validDurationMillis: Long = 0L,
+    val modelVersion: String? = null,
+    val fallbackReason: String? = null,
 )
 
 data class VisionSample(
@@ -62,15 +95,26 @@ data class VisionSample(
     val lane: LaneObservation?,
     val lead: LeadVehicleObservation?,
     val frameQuality: Double,
+    val detectorModelVersion: String? = null,
+    val laneModelVersion: String? = null,
+    val detectorState: VisionModelState = VisionModelState.READY,
+    val fallbackReason: String? = null,
+    val inferenceLatencyMs: Double? = null,
 ) {
     val hasAnySignal: Boolean get() = lane != null || lead != null
 
     companion object {
-        fun unavailable(timestampMillis: Long) = VisionSample(
+        fun unavailable(
+            timestampMillis: Long,
+            fallbackReason: String? = null,
+            detectorState: VisionModelState = VisionModelState.UNAVAILABLE,
+        ) = VisionSample(
             timestampMillis = timestampMillis,
             lane = null,
             lead = null,
             frameQuality = 0.0,
+            detectorState = detectorState,
+            fallbackReason = fallbackReason,
         )
     }
 }

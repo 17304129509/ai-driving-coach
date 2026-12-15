@@ -125,4 +125,56 @@ class LeadVehicleTrackerTest {
         )
         assertNull(observation)
     }
+
+    @Test
+    fun tracker_recordsTrackIdTargetSwitchAndEvidenceBreakdown() {
+        val tracker = LeadVehicleTracker(config)
+        val first = tracker.update(
+            timestampMillis = 1_000L,
+            detections = listOf(boxAt(25.0, label = "van", confidence = 0.88)),
+            lane = null,
+            speedMps = 18.0,
+            imageWidth = 320,
+            imageHeight = 180,
+            modelVersion = "yolo26n-road8-int8-v1",
+        )
+        assertNotNull(first)
+        assertEquals(1L, first!!.trackId)
+        assertEquals("van", first.detectorLabel)
+        assertEquals(0.88, first.detectorScore!!, 1e-4)
+        assertNotNull(first.distanceErrorMeters)
+        assertTrue(first.distanceErrorMeters!! >= 1.2)
+        assertEquals("yolo26n-road8-int8-v1", first.modelVersion)
+        assertNotNull(first.sameLaneBasis)
+        assertNotNull(first.calibrationCondition)
+
+        val continued = tracker.update(
+            timestampMillis = 1_400L,
+            detections = listOf(boxAt(24.5, label = "van", confidence = 0.90)),
+            lane = null,
+            speedMps = 18.0,
+            imageWidth = 320,
+            imageHeight = 180,
+            modelVersion = "yolo26n-road8-int8-v1",
+        )
+        assertNotNull(continued)
+        assertEquals(1L, continued!!.trackId)
+        assertTrue(!continued.targetSwitched)
+        assertEquals(400L, continued.validDurationMillis)
+
+        // Sudden cut-in at 10 m triggers a target switch and new trackId
+        val cutIn = tracker.update(
+            timestampMillis = 1_800L,
+            detections = listOf(boxAt(10.0, label = "car", confidence = 0.92)),
+            lane = null,
+            speedMps = 18.0,
+            imageWidth = 320,
+            imageHeight = 180,
+            modelVersion = "yolo26n-road8-int8-v1",
+        )
+        assertNotNull(cutIn)
+        assertEquals(2L, cutIn!!.trackId)
+        assertTrue(cutIn.targetSwitched)
+        assertEquals(0L, cutIn.validDurationMillis)
+    }
 }

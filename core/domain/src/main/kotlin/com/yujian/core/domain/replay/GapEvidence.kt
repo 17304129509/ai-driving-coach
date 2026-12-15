@@ -4,6 +4,13 @@ enum class GapOutcome(val label: String) {
     SUSPECTED("疑似跟车距离不足"), REVIEW("无法判断 · 待复核"), OUTSIDE_RULE("未达到研究规则")
 }
 
+data class ConfidenceBreakdown(
+    val detectorScore: Double? = null,
+    val distanceErrorMeters: Double? = null,
+    val sceneProbability: Double? = null,
+    val acceptanceProbability: Double? = null,
+)
+
 data class GapObservation(
     val cameraAvailable: Boolean,
     val trackedSameLane: Boolean,
@@ -14,7 +21,13 @@ data class GapObservation(
     val timeOffsetMs: Long?,
     val speedUncertaintyMps: Double?,
     val distanceUncertaintyM: Double?,
-    val sustainedMs: Long
+    val sustainedMs: Long,
+    val leadTrackId: Long? = null,
+    val sameLaneBasis: String? = null,
+    val calibrationCondition: String? = null,
+    val modelVersion: String? = null,
+    val fallbackReason: String? = null,
+    val confidenceBreakdown: ConfidenceBreakdown? = null,
 )
 
 data class GapRule(
