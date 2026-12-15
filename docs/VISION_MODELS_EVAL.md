@@ -70,5 +70,23 @@
 | `efficientdet_lite0.tflite`（基线） | — / 19 ms | **30.14 ms** | **32.25 ms** | -24.9 MB（释放大模型后） | 基线不启用 HybridCV | **PASS** |
 | `ufld_lite_int8.tflite`（M16 车道线） | < 40 ms | **3.28 ms** | **4.94 ms** | — | 18/18 帧神经直出；全黑不可判帧安全输出 `UNKNOWN`；手动关神经即回退 `GEOMETRIC` | **PASS（≤20 ms）** |
 
-- **混合方法资源门控验证（参考 `TrafficProject-Backend/yolobase/hybrid_cv.py`）**：已集成地平线物理门控、单目 3D 尺寸类别修正、跨类去重、Sobel 梯度能量软阈值挽救与**双帧时序持续性（2-frame temporal persistence）**；端侧同时检查 `lowResourceAvailable`（非省电模式）、`ActivityManager.MemoryInfo`（非低内存且可用 RAM ≥ 384 MB）以及稳态中位延迟 `p50 ≤ 110 ms`，任一条件不满足即自动旁路软阈值扫描，保证流畅性。
+- **混合方法资源门控验证（参考 `TrafficProject-Backend/yolobase/hybrid_cv.py`）**：已集成地平线物理门控、边缘商铺/建筑立面误报拦截、单目 3D 尺寸类别修正、跨类去重、Sobel 梯度能量软阈值挽救与**双帧时序持续性（2-frame temporal persistence）**；端侧同时检查 `lowResourceAvailable`（非省电模式）、`ActivityManager.MemoryInfo`（非低内存且可用 RAM ≥ 384 MB）以及稳态中位延迟 `p50 ≤ 110 ms`，任一条件不满足即自动旁路软阈值扫描，保证流畅性。
 - **说明**：上述为本地 Android 12 x86_64 模拟器实跑结果（已实测通过 `<= 120 ms` 实时预算）；实体 ARM 真机续航温升与实车上路录像仍标为「待真机上路复核」。
+
+## 6. Slow-Fast 低频移动端 Transformer 审计器（`D-FINE-Nano INT8`）升级评测
+
+参考 `TrafficProject-Backend/yolobase/hybrid_cv.py` 的慢快双流（Slow-Fast）思路，将 **3.77M 参数、Apache-2.0 协议** 的轻量 Transformer 检测器 `D-FINE-Nano` 无损替换为纯 LiteRT 内建算子（0 个 Flex/自定义算子、0 个 `GatherElements`），量化打包为 `app/src/main/assets/dfine_nano_veh_int8.tflite`（**4.34 MB**，输入 `[1, 640, 640, 3]`，输出 `[1, 300, 8]`）：
+
+- **零冷启动延迟设计**：`VehicleDetector` 优先加载 `YOLO11n INT8`（模拟器冷启动 `26 ms`），**严格在 YOLO 进入 `READY` 后** 才在低优先级后台线程异步懒加载 `TransformerAuditor`（模拟器后台懒加载 `52 ms`），以 ~1 Hz 低频异步审计最新帧，绝不阻塞主检测链路。
+- **误报与漏报同步改善（收紧版 `HybridVisionVerifier` + Transformer 交叉确认）**：
+  - 取消无约束的单帧 Sobel 挽救（根除树影/灌木误报），新增边缘建筑立面误报门控（根除商铺墙面误报）；
+  - 弱置信 YOLO 框由 Transformer 交叉确认（`IoU ≥ 0.30`）或双帧时序持续性放行；高置信 Transformer 框（`≥ 0.46`）直接补救 YOLO 漏检的远距/遮挡车辆。
+
+### 冻结 244 帧 A6 真实测试集实测对比
+
+| 方案 | 综合 Precision | 综合 Recall | **综合 F1** | **KITTI ≥50m 命中 / 漏检 (GT=46)** | **≥50m 漏检降幅（相对基线）** | Android 12 模拟器实测 P50 / P95 |
+|---|---:|---:|---:|---|---:|---|
+| `efficientdet_lite0`（基线） | 0.8642 | 0.2257 | 0.3579 | 0 / 46 漏检 | 0% | 29.93 / 30.53 ms |
+| `yolo11n_int8` 单模型 (`0.18`) | 0.7297 | 0.6985 | 0.7137 | 26 / 20 漏检 | -56.5% | 101.18 / 107.79 ms（冷启 26 ms） |
+| `dfine_nano_int8` 单模型 (`0.42`) | **0.7676** | 0.6122 | 0.6812 | 33 / 13 漏检 | -71.7% | 130.05 / 134.70 ms（后置懒加载 52 ms） |
+| **`Slow-Fast: YOLO11n + D-FINE-Nano 审计器`** | **0.7345** | **0.7107** | **0.7224** | **37 / 9 漏检** | **-80.4%** | **快路 101 ms + 异步 1 Hz 审计 130 ms（互不阻塞）** |

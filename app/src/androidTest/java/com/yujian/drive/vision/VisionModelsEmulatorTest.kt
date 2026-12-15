@@ -179,6 +179,46 @@ class VisionModelsEmulatorTest {
         }
     }
 
+    @Test
+    fun transformerAuditor_lazyLoadsPureBuiltinLiteRtAndAuditsAtLowFrequency() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val roadBitmap = createSyntheticDashcamBitmap(width = 640, height = 360)
+        val auditor = TransformerAuditor(context, numThreads = 2)
+        try {
+            val status = auditor.initializeBlocking()
+            assertEquals("D-FINE-Nano auditor must be READY on pure LiteRT builtins", VisionModelState.READY, status.state)
+            assertTrue(auditor.ready)
+
+            // Warmup + measure 5 low-frequency audit passes
+            auditor.auditBlocking(roadBitmap)
+            val times = mutableListOf<Double>()
+            repeat(5) {
+                auditor.auditBlocking(roadBitmap)
+                auditor.status.value.lastInferenceMs?.let { times += it }
+            }
+            times.sort()
+            val p50 = times[times.size / 2]
+            val p95 = times.last()
+            Log.i(
+                TAG,
+                String.format(
+                    Locale.US,
+                    "TRANSFORMER_AUDITOR model=%s lazyLoadMs=%s p50Ms=%.2f p95Ms=%.2f audits=%d",
+                    status.modelVersion,
+                    status.lazyLoadMillis?.toString() ?: "-",
+                    p50,
+                    p95,
+                    auditor.status.value.auditsCompleted,
+                ),
+            )
+            // Runs asynchronously at ~1 Hz (900ms interval), so < 600ms on emulator guarantees zero backlog
+            assertTrue("D-FINE-Nano audit P50 should stay under 600ms on emulator, got $p50", p50 < 600.0)
+        } finally {
+            auditor.close()
+            roadBitmap.recycle()
+        }
+    }
+
     private fun createSyntheticDashcamBitmap(width: Int, height: Int): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)

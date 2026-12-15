@@ -10,32 +10,41 @@ import kotlin.math.max
 import kotlin.math.min
 
 data class HybridVerifierConfig(
-    /** Primary acceptance confidence threshold. */
-    val primaryConfThreshold: Double = 0.22,
-    /** Soft lower threshold for hybrid CV + monocular 3D rescue when resource load is low. */
-    val softConfThreshold: Double = 0.12,
-    /** Cross-class deduplication IoU threshold (critical for NMS-free YOLO26n). */
-    val crossClassDedupIou: Double = 0.60,
+    /** Primary YOLO acceptance confidence threshold. */
+    val primaryConfThreshold: Double = 0.28,
+    /** Soft lower threshold for Transformer-confirmed or 2-frame CV rescue when resource load is low. */
+    val softConfThreshold: Double = 0.14,
+    /** High-confidence threshold for Slow-Fast Transformer Auditor direct rescue of YOLO misses. */
+    val transformerRescueThreshold: Double = 0.46,
+    /** IoU threshold for Transformer confirmation of a weak YOLO candidate. */
+    val transformerConfirmIou: Double = 0.30,
+    /** Cross-class deduplication IoU threshold (critical for NMS-free YOLO26n & Slow-Fast fusion). */
+    val crossClassDedupIou: Double = 0.55,
     /** Minimum Sobel-like gradient energy inside candidate box to reject flat cast shadows / asphalt. */
-    val minEdgeEnergy: Double = 18.0,
-    /** Reduced gradient energy threshold allowed when a weak candidate persists across 2 frames. */
-    val temporalPersistenceEdgeFactor: Double = 0.55,
+    val minEdgeEnergy: Double = 22.0,
+    /** Reduced gradient energy factor allowed when a weak candidate persists across 2 frames. */
+    val temporalPersistenceEdgeFactor: Double = 0.65,
+    /** Require 2-frame temporal persistence for CV-only weak rescues (prevents single-frame tree/sign FP). */
+    val requireTemporalForCvOnlyRescue: Boolean = true,
     /** Enable 3D physical-size class correction (prevents sedans misread as Truck/Bus). */
     val enable3dSizePrior: Boolean = true,
     /** Maximum height (m) for passenger car reclassification sanity check. */
     val maxCarPhysHeightMeters: Double = 2.35,
     /** Maximum frontal area (m^2) for passenger car reclassification sanity check. */
     val maxCarPhysAreaSqMeters: Double = 6.8,
-    /** Auto-bypass soft-threshold image verification when inference latency exceeds this budget (ms). */
+    /** Auto-bypass soft-threshold image verification when steady-state latency exceeds this budget (ms). */
     val maxLatencyBudgetMs: Double = 110.0,
 )
 
 data class HybridVerificationStats(
     val horizonFiltered: Int = 0,
+    val facadeFiltered: Int = 0,
     val crossClassDeduped: Int = 0,
     val sizeReclassified: Int = 0,
     val softRescued: Int = 0,
     val temporalRescued: Int = 0,
+    val transformerConfirmed: Int = 0,
+    val transformerRescued: Int = 0,
     val bypassedForResourceBudget: Boolean = false,
 )
 
@@ -45,18 +54,20 @@ data class HybridVerificationResult(
 )
 
 /**
- * Lightweight Traditional CV + Monocular 3D Geometry Hybrid Verifier for mobile dashcams.
+ * Slow-Fast Transformer Audit + Traditional CV + Monocular 3D Geometry Hybrid Verifier.
  *
- * Adapted from `TrafficProject-Backend/yolobase/hybrid_cv.py` for moving in-vehicle cameras:
- *   1. Horizon physical gate: drops physically impossible ground-vehicle boxes floating above the sky horizon.
+ * Adapted from `TrafficProject-Backend/yolobase/hybrid_cv.py` for mobile dashcams:
+ *   1. Horizon & edge-facade plausibility gate: drops sky ghosts above horizon and giant
+ *      border-touching vertical storefront/pillar false positives.
  *   2. Monocular 3D physical-size class prior: reclassifies sedan-sized Truck/Bus false labels to `car`
  *      so height-fused range estimation doesn't overestimate distance by ~2x.
- *   3. Cross-class overlapping box deduplication (IoU > 0.60): removes duplicate Car/Van/Truck boxes
- *      emitted by NMS-free end-to-end heads (YOLO26n).
- *   4. Low-resource-gated soft-confidence rescue (`softConf <= score < primaryConf`): when CPU/latency
- *      headroom is available (`!economyMode && lastInferenceMs <= maxLatencyBudgetMs`), promotes weak
- *      distant-vehicle detections confirmed by monocular physical width/height plausibility and
- *      internal gradient edge energy (rejecting flat asphalt & cast shadows).
+ *   3. Slow-Fast Transformer Auditor fusion (`extraAuditDetections` from lazy-loaded D-FINE-Nano):
+ *      - Confirms weak YOLO candidates (`softConf <= c < primaryConf`) with high precision, AND
+ *      - Directly rescues high-confidence vehicles (`c >= transformerRescueThreshold`) missed by YOLO.
+ *   4. Tightened CV-only rescue (when Transformer has not audited yet and resource load is low):
+ *      requires 3D physical footprint + vehicle aspect ratio + 2-frame temporal persistence + Sobel texture,
+ *      eliminating single-frame tree/foliage false positives.
+ *   5. Final cross-class deduplication (`IoU > 0.55`) across all merged detections.
  */
 class HybridVisionVerifier(
     private val visionConfig: VisionConfig = VisionConfig(),
@@ -74,8 +85,9 @@ class HybridVisionVerifier(
         imageHeight: Int,
         lumaImage: LumaImage? = null,
         lowResourceAvailable: Boolean = true,
+        extraAuditDetections: List<ObjectDetection> = emptyList(),
     ): HybridVerificationResult {
-        if (rawDetections.isEmpty() || imageWidth <= 0 || imageHeight <= 0) {
+        if ((rawDetections.isEmpty() && extraAuditDetections.isEmpty()) || imageWidth <= 0 || imageHeight <= 0) {
             prevFrameCandidates = emptyList()
             return HybridVerificationResult(
                 detections = emptyList(),
@@ -87,19 +99,33 @@ class HybridVisionVerifier(
         val focalPx = LeadVehicleGeometry.focalLengthPx(imageWidth, visionConfig.cameraHorizontalFovDegrees)
 
         var horizonFiltered = 0
+        var facadeFiltered = 0
         var sizeReclassified = 0
         var crossClassDeduped = 0
         var softRescued = 0
         var temporalRescued = 0
+        var transformerConfirmed = 0
+        var transformerRescued = 0
+
+        val validAudit = extraAuditDetections.filter { det ->
+            det.width >= 3.0 && det.height >= 3.0 && det.bottom >= horizonY - 4.0 &&
+                !isEdgeClippedFacadeFalsePositive(det, imageWidth, imageHeight, confirmedByAudit = false)
+        }
 
         val primary = ArrayList<ObjectDetection>(rawDetections.size)
         val weak = ArrayList<ObjectDetection>()
 
         for (det in rawDetections) {
-            if (det.width < 2.0 || det.height < 2.0) continue
-            // 1. Horizon physical gate: ground vehicles cannot float completely above the horizon
+            if (det.width < 3.0 || det.height < 3.0) continue
+            // 1a. Horizon physical gate: ground vehicles cannot float completely above the horizon
             if (det.bottom < horizonY - 4.0) {
                 horizonFiltered++
+                continue
+            }
+            val confirmedByAudit = validAudit.any { det.iou(it) >= config.transformerConfirmIou }
+            // 1b. Reject border-touching giant building/storefront false positives unless confirmed by Transformer
+            if (isEdgeClippedFacadeFalsePositive(det, imageWidth, imageHeight, confirmedByAudit)) {
+                facadeFiltered++
                 continue
             }
             if (det.confidence >= config.primaryConfThreshold) {
@@ -111,51 +137,88 @@ class HybridVisionVerifier(
             }
         }
 
-        // 2. Cross-class overlapping deduplication (keep highest score per vehicle)
+        // 2. Cross-class overlapping deduplication on primary YOLO boxes
         val dedupedPrimary = dedupCrossClass(primary)
         crossClassDeduped += primary.size - dedupedPrimary.size
 
-        // 3. Low-resource-gated soft-threshold rescue for distant / partially occluded vehicles
+        val finalList = ArrayList<ObjectDetection>(dedupedPrimary.size + weak.size + validAudit.size)
+        finalList.addAll(dedupedPrimary)
+
+        // 3. Slow-Fast Transformer confirmation of weak YOLO boxes & direct rescue of YOLO misses
+        if (validAudit.isNotEmpty()) {
+            for (wdet in weak.sortedByDescending { it.confidence }) {
+                if (finalList.any { wdet.iou(it) > 0.40 }) continue
+                val auditMatch = validAudit.firstOrNull { wdet.iou(it) >= config.transformerConfirmIou }
+                if (auditMatch != null) {
+                    val (adjusted, changed) = apply3dSizePrior(wdet, imageHeight, focalPx)
+                    if (changed) sizeReclassified++
+                    finalList += adjusted.copy(
+                        confidence = max(adjusted.confidence, max(auditMatch.confidence, config.primaryConfThreshold + 0.05)),
+                    )
+                    transformerConfirmed++
+                    softRescued++
+                }
+            }
+            for (adet in validAudit.sortedByDescending { it.confidence }) {
+                if (adet.confidence < config.transformerRescueThreshold) continue
+                if (finalList.any { adet.iou(it) > 0.35 }) continue
+                val (adjusted, changed) = apply3dSizePrior(adet, imageHeight, focalPx)
+                if (changed) sizeReclassified++
+                finalList += adjusted
+                transformerRescued++
+            }
+        }
+
+        // 4. Low-resource-gated CV-only soft-threshold rescue (only when Transformer didn't already confirm it)
         if (!lowResourceAvailable || weak.isEmpty()) {
-            prevFrameCandidates = dedupedPrimary
+            val cleaned = dedupCrossClass(finalList)
+            crossClassDeduped += finalList.size - cleaned.size
+            prevFrameCandidates = cleaned.take(24)
             return HybridVerificationResult(
-                detections = dedupedPrimary,
+                detections = cleaned,
                 stats = HybridVerificationStats(
                     horizonFiltered = horizonFiltered,
+                    facadeFiltered = facadeFiltered,
                     crossClassDeduped = crossClassDeduped,
                     sizeReclassified = sizeReclassified,
-                    softRescued = 0,
+                    softRescued = softRescued,
                     temporalRescued = 0,
+                    transformerConfirmed = transformerConfirmed,
+                    transformerRescued = transformerRescued,
                     bypassedForResourceBudget = !lowResourceAvailable,
                 ),
             )
         }
 
-        val finalList = ArrayList<ObjectDetection>(dedupedPrimary.size + weak.size)
-        finalList.addAll(dedupedPrimary)
-        val nextTemporalCandidates = ArrayList<ObjectDetection>(dedupedPrimary.size + weak.size)
-        nextTemporalCandidates.addAll(dedupedPrimary)
+        val nextTemporalCandidates = ArrayList<ObjectDetection>(finalList.size + weak.size)
+        nextTemporalCandidates.addAll(finalList)
 
         for (wdet in weak.sortedByDescending { it.confidence }) {
             if (finalList.any { wdet.iou(it) > 0.40 }) continue
+            val aspect = wdet.width / max(wdet.height, 1.0)
+            if (aspect !in 0.55..3.2) continue
+
             val phys = estimatePhysicalSize(wdet, imageHeight, focalPx) ?: continue
             val (physW, physH, distM) = phys
-            // Enforce physically plausible vehicle footprint (0.65m..4.5m wide, 0.75m..4.4m tall, 4m..160m range)
-            if (physW !in 0.65..4.5 || physH !in 0.75..4.4 || distM !in 4.0..160.0) continue
+            // Tight physical vehicle envelope (rejects tiny background bushes and giant structures)
+            if (physW !in 0.75..4.2 || physH !in 0.85..4.2 || distM !in 4.0..140.0) continue
 
             val matchedPrev = matchesPreviousFrame(wdet, prevFrameCandidates)
             nextTemporalCandidates += wdet
 
-            // Reject flat road/sky/shadow noise using fast gradient edge energy on luma frame,
-            // allowing 2-frame temporally persistent candidates a gentler edge floor (adapted from hybrid_cv.py).
-            var rescuedByTemporal = false
+            // Prevent single-frame tree/sign false positives when no Transformer auditor confirmed the box
+            if (config.requireTemporalForCvOnlyRescue && !matchedPrev) {
+                continue
+            }
+
             if (lumaImage != null) {
                 val edgeEnergy = computeBoxEdgeEnergy(wdet, imageWidth, imageHeight, lumaImage)
-                if (edgeEnergy < config.minEdgeEnergy) {
-                    val temporalFloor = config.minEdgeEnergy * config.temporalPersistenceEdgeFactor
-                    if (!matchedPrev || edgeEnergy < temporalFloor) continue
-                    rescuedByTemporal = true
+                val edgeFloor = if (matchedPrev) {
+                    config.minEdgeEnergy * config.temporalPersistenceEdgeFactor
+                } else {
+                    config.minEdgeEnergy
                 }
+                if (edgeEnergy < edgeFloor) continue
             }
 
             val (adjusted, changed) = apply3dSizePrior(wdet, imageHeight, focalPx)
@@ -164,22 +227,40 @@ class HybridVisionVerifier(
                 confidence = max(adjusted.confidence, config.primaryConfThreshold + 0.04),
             )
             softRescued++
-            if (rescuedByTemporal) temporalRescued++
+            if (matchedPrev) temporalRescued++
         }
 
+        val dedupedFinal = dedupCrossClass(finalList)
+        crossClassDeduped += finalList.size - dedupedFinal.size
         prevFrameCandidates = nextTemporalCandidates.take(24)
 
         return HybridVerificationResult(
-            detections = finalList,
+            detections = dedupedFinal,
             stats = HybridVerificationStats(
                 horizonFiltered = horizonFiltered,
+                facadeFiltered = facadeFiltered,
                 crossClassDeduped = crossClassDeduped,
                 sizeReclassified = sizeReclassified,
                 softRescued = softRescued,
                 temporalRescued = temporalRescued,
+                transformerConfirmed = transformerConfirmed,
+                transformerRescued = transformerRescued,
                 bypassedForResourceBudget = false,
             ),
         )
+    }
+
+    private fun isEdgeClippedFacadeFalsePositive(
+        det: ObjectDetection,
+        imageWidth: Int,
+        imageHeight: Int,
+        confirmedByAudit: Boolean,
+    ): Boolean {
+        if (confirmedByAudit || det.confidence >= 0.88) return false
+        val touchesTopAndSide = det.top <= imageHeight * 0.06 &&
+            (det.left <= imageWidth * 0.02 || det.right >= imageWidth * 0.98)
+        val tallGiant = det.height > imageHeight * 0.72 && det.width < det.height * 0.85
+        return touchesTopAndSide && tallGiant
     }
 
     private fun matchesPreviousFrame(cand: ObjectDetection, prev: List<ObjectDetection>): Boolean {

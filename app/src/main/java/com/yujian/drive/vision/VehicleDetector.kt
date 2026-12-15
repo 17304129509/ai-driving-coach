@@ -145,8 +145,11 @@ class VehicleDetector(
     private val latencyWindow = ArrayDeque<Double>(64)
     private val hybridConfig = HybridVerifierConfig()
     private val hybridVerifier = HybridVisionVerifier(config = hybridConfig)
+    private val transformerAuditor = TransformerAuditor(context, numThreads = numThreads)
     @Volatile
     var hybridVerifierEnabled: Boolean = true
+    @Volatile
+    var transformerAuditorEnabled: Boolean = true
 
     private val _status = MutableStateFlow(
         VehicleDetectorStatus(
@@ -155,6 +158,7 @@ class VehicleDetector(
         ),
     )
     val status: StateFlow<VehicleDetectorStatus> = _status.asStateFlow()
+    val auditorStatus: StateFlow<TransformerAuditorStatus> = transformerAuditor.status
 
     val available: Boolean
         get() = synchronized(lock) { interpreter != null && activeBackend != null }
@@ -251,12 +255,23 @@ class VehicleDetector(
                     }
                     val raw = runInferenceLocked(interp, backend, bitmap, fetchThreshold)
                     if (backend != VehicleDetectorBackend.EFFICIENTDET_LITE0 && hybridVerifierEnabled) {
+                        val auditDets = if (budgetOk && transformerAuditorEnabled) {
+                            if (!transformerAuditor.ready) {
+                                transformerAuditor.initializeAsync()
+                            } else {
+                                transformerAuditor.submitFrameAsync(bitmap)
+                            }
+                            transformerAuditor.freshDetections()
+                        } else {
+                            emptyList()
+                        }
                         val verified = hybridVerifier.verify(
                             rawDetections = raw,
                             imageWidth = bitmap.width,
                             imageHeight = bitmap.height,
                             lumaImage = lumaImage,
                             lowResourceAvailable = budgetOk,
+                            extraAuditDetections = auditDets,
                         )
                         hybridStats = verified.stats
                         verified.detections
@@ -286,6 +301,7 @@ class VehicleDetector(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
+        transformerAuditor.close()
         synchronized(lock) {
             releaseInterpreterLocked()
             letterBoxBitmap?.recycle()
@@ -350,6 +366,13 @@ class VehicleDetector(
                 )
                 firstLoadDone = true
                 _status.value = newStatus
+                if (candidate != VehicleDetectorBackend.EFFICIENTDET_LITE0 &&
+                    transformerAuditorEnabled &&
+                    hasSystemResourceHeadroom()
+                ) {
+                    // Lazy-load Slow-Fast D-FINE-Nano auditor strictly AFTER fast YOLO is ready (0 cold-start impact)
+                    transformerAuditor.initializeAsync()
+                }
                 return newStatus
             } catch (e: Exception) {
                 errors += "${candidate.id}: ${e.message ?: e.javaClass.simpleName}"
