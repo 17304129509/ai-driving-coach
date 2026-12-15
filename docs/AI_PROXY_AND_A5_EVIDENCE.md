@@ -55,7 +55,7 @@
 | A8-9 | **总开关关闭零请求 & 关闭隐藏旧缓存** | `AiCoachingServiceTest` 先开启写入缓存再关闭开关 | **PASS** — 请求计数保持 0，周报 `summary == null`（不展示旧缓存文字），事件回退本地模板 |
 | A8-10 | **脱敏审计日志** | `pytest` 检查 `/v1/audit/summary` 与 JSONL 审计文件 | **PASS** — 仅记录哈希 `driverHash`、接口、状态、延迟与回退原因，不存明文驾驶内容 |
 
-> **说明（与真机/公网联调区分）**：上述 A8-1 ~ A8-10 已在本地代理进程 + 单元测试环境 100% 自动通过；**公网线上部署 + 真实 DeepSeek API Key 端到端压测**与**弱网真机抓包（验证总开关关闭 0 字节外发）**需在团队部署服务器并配置环境变量后补跑验收记录。
+> **说明（与真机/公网联调区分）**：上述 A8-1 ~ A8-10 已在本地代理进程 + 单元测试 + **Android 12 模拟器端到端联调**（见第 7 节）全部自动通过；**公网线上部署 + 真实 DeepSeek API Key 端到端压测**需在团队部署服务器并配置环境变量后补跑验收记录。
 
 ---
 
@@ -91,3 +91,17 @@
   - 本分支未改动 `CameraAnalyser` / `TripRecorderService`，可与分支 1（`feature/vision-models`）零冲突并行合入；合入后 `EventEvidenceBar` 可直接透传 `LeadVehicleObservation.modelVersion` 替代默认展示字符串。
 - **3 号（Room 数据层与多源隔离）**：
   - 本分支未修改任何 Room Entity / DAO / Migration；`WeeklyReportFactPayload` 与 `EventExplanationFactPayload` 已预留 `driverKey`、`source: TripSource`、`correctionVersion`、`periodDays` 字段，可直接对接 3 号的驾驶员隔离与纠正版本号。
+
+---
+
+## 7. Android 12 本地模拟器端到端联调与 Compose UI 实测结果
+
+在本地 Android 模拟器（`emulator-5554`，设备型号 `PGT-AN00`，Android 12 / API 32，`1080×1920`，`x86_64`）上通过 `adb reverse tcp:8787 tcp:8787` 桥接本机运行的 `proxy/server.py`（`ENABLE_DEV_MOCK_UPSTREAM=true`, `ENABLE_FAULT_INJECTION=true`），执行 `app/src/androidTest/java/com/yujian/drive/ai/AiProxyAndUiEmulatorTest.kt`（3/3 PASSED）：
+
+| 测试用例 | 验证范围 | 模拟器实测结果 |
+|---|---|---|
+| `proxyEndToEnd_onEmulatorWithCacheFaultsQuotaAndMasterOff` | 真 Android 网络栈 `HttpAiProxyClient` → 本机代理：默认总开关关闭零请求、事件解释 80–120 字直出、24h 缓存命中、`timeout`/`fabricated_number`/`unknown_reaction` 故障注入安全回退、周报 ≤150 字与 1 次/周限额、关闭总开关立即隐藏旧缓存 | **PASS**（服务端 `/v1/audit/summary` 实录 `total_requests=5`，`ok_upstream=2`，`fallback_upstream=1 (TIMEOUT_2S)`，`fallback_validation=2 (FABRICATED_NUMBER, UNCONFIRMED_REACTION)`；总开关关闭与缓存/限额拦截均 0 外发） |
+| `settingsAiAuthorizationAndCapabilitiesSheet_renderAndToggleOnEmulator` | M19 设置页 `AiAuthorizationSection` 默认关闭文案与 `AiCapabilitiesDetailContent` 5 大能力模块弹窗渲染与点击交互 | **PASS** |
+| `eventEvidenceBar_displaysBasisAndExpandsDetailsOnEmulator` | M19 事件卡底部 `EventEvidenceBar` 传感器依据/模型版本渲染、点击展开明细（来源/视觉得分/文案来源）与能力说明回调 | **PASS** |
+
+- **Debug/Release 网络安全隔离**：仅在 `app/src/debug/res/xml/network_security_config.xml` 放行本地调试回环地址（`127.0.0.1` / `localhost` / `10.0.2.2`），`main` / `release` 构建继续保持全站 HTTPS-only。

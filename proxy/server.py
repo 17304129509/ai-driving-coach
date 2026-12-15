@@ -515,15 +515,57 @@ def create_server(host: str, port: int, service: YujianProxyService) -> Threadin
     return ThreadingHTTPServer((host, port), Handler)
 
 
+def _dev_mock_upstream(endpoint: str, messages: list[dict[str, str]]) -> dict[str, Any]:
+    """Deterministic dev-only mock upstream for local emulator testing without an API key."""
+    facts = json.loads(messages[-1]["content"])
+    if endpoint == "event":
+        thw = facts.get("timeHeadwaySeconds")
+        dur = facts.get("durationSeconds", 3.0)
+        spd = facts.get("speedKph")
+        spd_part = f"车速约 {spd:.0f} km/h，" if isinstance(spd, (int, float)) else ""
+        thw_part = f"车头时距降至 {thw:.1f} 秒并持续 {dur:.1f} 秒。" if isinstance(thw, (int, float)) else f"该事件持续 {dur:.1f} 秒。"
+        obs = facts.get("driverActionObserved")
+        what_did = (
+            "系统记录到你在随后恢复了稳定车距，说明具备基本控距意识。"
+            if obs
+            else "当前缺少完整操作依据，无法确认当时反应，本次仅作客观记录。"
+        )
+        return {
+            "whatHappened": f"{spd_part}{thw_part}",
+            "why": "车距偏短会压缩遇前车突发减速时的可用制动余地，容易诱发被动急刹。",
+            "whatYouDid": what_did,
+            "nextAction": "下次车流偏密时提前轻抬油门，把跟车时距稳在 2 秒以上。",
+        }
+    cur = facts["currentStats"]
+    prev = facts.get("previousStats")
+    p_days = facts["periodDays"]
+    comp = (
+        f"相比上一周期 {prev['totalEvents']} 次事件，本周期共 {cur['totalEvents']} 次，整体节奏有明显变化。"
+        if prev
+        else "这是你的首个统计周期，已为你建立个人基线，后续只跟自己比。"
+    )
+    return {
+        "periodFacts": f"近 {p_days} 天共完成 {cur['tripCount']} 段行程、{cur['distanceKm']:.1f} 公里，记录 {cur['totalEvents']} 次事件。",
+        "comparisonToPrevious": comp,
+        "nextPeriodAction": "下一周期重点提前松油门，把高速与主路跟车时距稳在 2 秒以上。",
+    }
+
+
 def main() -> None:
     host = os.environ.get("PROXY_HOST", "127.0.0.1")
     port = int(os.environ.get("PROXY_PORT", "8787"))
     enable_faults = os.environ.get("ENABLE_FAULT_INJECTION", "false").lower() == "true"
+    dev_mock = os.environ.get("ENABLE_DEV_MOCK_UPSTREAM", "false").lower() == "true"
     audit_path = Path(os.environ.get("AUDIT_LOG_PATH", "proxy_audit.jsonl"))
     store = ProxyStateStore(audit_log_path=audit_path)
-    svc = YujianProxyService(store, enable_fault_injection=enable_faults)
+    svc = YujianProxyService(
+        store,
+        upstream_fn=_dev_mock_upstream if dev_mock else None,
+        enable_fault_injection=enable_faults,
+    )
     srv = create_server(host, port, svc)
-    print(f"Yujian AI proxy listening on http://{host}:{port} (upstream_key={'SET' if svc._api_key else 'UNSET'})", flush=True)
+    mode = "DEV_MOCK" if dev_mock else ("SET" if svc._api_key else "UNSET")
+    print(f"Yujian AI proxy listening on http://{host}:{port} (upstream={mode}, faults={enable_faults})", flush=True)
     srv.serve_forever()
 
 
