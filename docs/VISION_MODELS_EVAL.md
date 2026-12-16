@@ -16,8 +16,8 @@
 | `efficientdet_lite0` | uint8 / **4.352 MB** | `[1, 320, 320, 3]` | `[1, 25, 4](float32), [1, 25](float32), [1, 25](float32), [1](float32)` | in-graph (TFLite DetectionPostProcess) | 80 / 4 (bus,car,motorcycle,truck) | `2e04c53bfeac0ac2…` |
 | `yolo11n_int8` | float32 / **2.772 MB** | `[1, 640, 640, 3]` | `[1, 12, 8400](float32)` | post-process (client NMS) | 8 / 5 (bus,car,motorcycle,truck,van) | `024f58c5640cc42c…` |
 | `yolo11n_int8_hybrid` | float32 / **2.772 MB** | `[1, 640, 640, 3]` | `[1, 12, 8400](float32)` | post-process (client NMS) | 8 / 5 (bus,car,motorcycle,truck,van) | `024f58c5640cc42c…` |
-| `yolo26n_int8` | float32 / **2.658 MB** | `[1, 640, 640, 3]` | `[1, 300, 6](float32)` | end-to-end NMS-free (one-to-one head) | 8 / 5 (bus,car,motorcycle,truck,van) | `d9e6ce96d7b103ea…` |
-| `yolo26n_int8_hybrid` | float32 / **2.658 MB** | `[1, 640, 640, 3]` | `[1, 300, 6](float32)` | end-to-end NMS-free (one-to-one head) | 8 / 5 (bus,car,motorcycle,truck,van) | `d9e6ce96d7b103ea…` |
+| `yolo26n_int8`（KD+Tight） | float32 / **2.654 MB** | `[1, 640, 640, 3]` | `[1, 300, 6](float32)` | end-to-end NMS-free (one-to-one head) | 8 / 5 (bus,car,motorcycle,truck,van) | `f26ce31e2d3b1c2c…` |
+| `yolo26n_int8_hybrid`（KD+Tight） | float32 / **2.654 MB** | `[1, 640, 640, 3]` | `[1, 300, 6](float32)` | end-to-end NMS-free (one-to-one head) | 8 / 5 (bus,car,motorcycle,truck,van) | `f26ce31e2d3b1c2c…` |
 
 ## 3. M15 / A6 冻结测试集同批对比结果（实测）
 
@@ -93,8 +93,15 @@
 | `efficientdet_lite0`（基线） | 0.8642 | 0.2257 | 0.3579 | 0.2103 | 0 / 46 漏检 (0%) | 模拟器 29.9 ms，严重漏检 |
 | `YoLoEx yolo26n.pt`（通用 COCO，0.25） | 0.8527 | 0.4391 | 0.5797 | 0.2948 | 12 / 34 漏检 (-26.1%) | 未做道路微调，召回偏低 |
 | `Ours yolo11n_road8_int8` 单模型 | 0.7297 | 0.6985 | 0.7137 | **0.6557** | 26 / 20 漏检 (-56.5%) | 2.77 MB，模拟器 101.2 ms（冷启 26 ms） |
-| `Ours yolo26n_road8_int8` 单模型 | 0.7026 | 0.6055 | 0.6505 | 0.5588 | 12 / 34 漏检 (-26.1%) | 2.66 MB，模拟器 101.8 ms（免 NMS） |
+| `旧版 yolo26n_road8_int8`（14 轮 NWD） | 0.7026 | 0.6055 | 0.6505 | 0.5588 | 12 / 34 漏检 (-26.1%) | 2.66 MB，AP50=0.6236（已淘汰） |
+| **`新版 yolo26n_kd_tight_int8` 单模型（两阶段）** | **0.7542** (`@0.25`) / 0.6431 (`@0.18`) | 0.6251 / **0.6746** | **0.6836** (`@0.25`) | 0.5876 (`@0.18`) | **19 / 27 漏检** (`@0.18`, +7 命中) | **2.65 MB，AP50=0.6668 (+4.32 pp)，免 NMS，KITTI 召回 +16.78 pp** |
 | `dfine_nano_int8` 单模型 (`0.42`) | 0.7676 | 0.6122 | 0.6812 | 0.4371 | 33 / 13 漏检 (-71.7%) | 4.34 MB，模拟器 130.1 ms（后置懒加载 52 ms） |
-| **`YOLO11n INT8 + 双向 D-FINE 审计`（默认）** | **0.7498 (+2.01 pp)** | **0.6966** | **0.7223** | **0.6144** | **36 / 10 漏检 (-78.3%)** | **夜间与离线兜底最稳；抑制 52 新误检 + 85 拆框多检** |
-| **`YOLO26n INT8 + 双向 D-FINE 审计`（A/B 高精模式）** | **0.7954 (+9.28 pp)** | **0.6703 (+6.48 pp)** | **0.7275 (+7.70 pp)** | 0.5753 | **35 / 11 漏检 (-76.1%)** | **移动端 Nano 最高 Precision 与 F1；免 NMS** |
+| **`YOLO11n INT8 + 双向 D-FINE 审计`（默认）** | **0.7498 (+2.01 pp)** | **0.6966** | **0.7223** | **0.6144** | **36 / 10 漏检 (-78.3%)** | **夜间与离线单模型兜底最稳；抑制 52 新误检 + 85 拆框多检** |
+| **`新版 YOLO26n-KD-Tight INT8 + 双向 D-FINE 审计`（A/B 远距高精）** | **0.7578** | **0.6832 (+1.23 pp vs 旧26n)** | **0.7186** (AP50 0.6349) | 0.5814 | **38 / 8 漏检 (-82.6%!)** | **移动端 Nano 最低 ≥50m 漏检（38/46，@yP=0.20 达 39/46）+ 最高 Precision；抑制 52 新误检 + 55 拆框多检，免 NMS** |
 | *参考：`YoLoEx road8_yolo26s_kd` + 双向审计* | *0.7258 (单 0.7648)* | *0.7431* | *0.7344 (单 0.7449)* | *0.6660* | *40 / 6 漏检 (-87.0%)* | *Small 级别（19.4 MB FP16 / ~9.8 MB INT8），端侧 CPU 超 120 ms 预算，适合桌面/车机* |
+
+### 两阶段 `YOLO26n-KD-Tight` 训练方法（复现 `YoLoEx` + `TrafficProject-Backend`，零测试泄露）
+
+- **Stage 1（`YoLoEx/training/train_road.py --mode distill`，25 轮）**：以 `road_11l_teacher` 为教师模型，对 `yolo26n.pt` 执行 CWD（Channel-wise Knowledge Distillation + 1×1 AlignConv）与 NWD（Normalized Wasserstein Distance 小目标损失，`kd_weight=1.5, nwd_weight=0.5`）联合蒸馏；训练集由 `YoLoEx road_8cls/train`（4,327 帧）+ 3× `KITTI train`（195 帧）共 4,912 条组成，经自动脚本校验与 244 帧冻结测试集 **0 重叠**。
+- **Stage 2（`TrafficProject-Backend` 紧框精修，10 轮）**：在 Stage 1 `best.pt` 基础上复用 `road_8cls_tight/train_balanced.txt`（2,591 帧）+ 3× `KITTI train`（共 3,176 条，0 重叠），采用 `SGD`、`lr0=0.0025`、`cos_lr=True`、`box=8.5` 精修收紧边界框并提升远距与卡车/客车分类准确度。
+- **导出与量化结论**：经 `tools/vision/export_yolo_tflite.py` 导出纯 LiteRT 内建算子（0 个 Flex/自定义算子）W8-DRQ INT8 模型（`2.654 MB`，SHA-256 `f26ce31e2d3b1c2c…`）；实测确认 YOLO26 内置 `TopK/Cast` 端到端头在全激活 INT8 PTQ 下会坍缩，故采用 W8-DRQ 保持零精度损失与端侧实时速度。
