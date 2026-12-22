@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -283,6 +284,14 @@ fun SettingsScreen(
                         subtitle = "只存本机；默认关闭，原始视频从不上传",
                         checked = settings.videoEnabled,
                         onCheckedChange = vm::setVideoEnabled,
+                    )
+                    HorizontalDivider(color = palette.hairline)
+                    SettingSwitchRow(
+                        icon = Icons.Rounded.Save,
+                        title = "保存原始采样（训练用）",
+                        subtitle = "只存本机、不上传；下次行程生效",
+                        checked = settings.rawCaptureEnabled,
+                        onCheckedChange = vm::setRawCaptureEnabled,
                     )
                     HorizontalDivider(color = palette.hairline)
                     SettingSwitchRow(

@@ -5,6 +5,7 @@ import com.yujian.core.domain.replay.GapOutcome
 import com.yujian.core.domain.replay.GapRule
 
 import com.yujian.core.domain.detect.EventDetector
+import com.yujian.core.domain.detect.ImuEventModel
 import com.yujian.core.domain.explain.EventExplainer
 import com.yujian.core.domain.explain.ExplanationContext
 import com.yujian.core.domain.model.ActiveRisk
@@ -86,10 +87,11 @@ class LiveTripEngine(
     private val explainer: EventExplainer = EventExplainer(),
     private val promptPlanner: PromptPlanner = PromptPlanner(),
     val timingEngine: TimingEngine = TimingEngine(config.timing),
+    imuEventModel: ImuEventModel? = null,
 ) {
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
     private val projector = VehicleProjector(sampleRateHz = config.sampleRateHz)
-    private val detector = EventDetector(config.detection)
+    private val detector = EventDetector(config.detection, imuModel = imuEventModel)
     private val onlineScene = SceneEngine(config.scene)
     private val featureExtractor = SceneFeatureExtractor(config.scene, zoneId)
     private val promptPlannerInternal = promptPlanner

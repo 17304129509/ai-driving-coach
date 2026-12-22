@@ -30,6 +30,8 @@ class SettingsRepository(
         val demo = booleanPreferencesKey("show_demo_data")
         val demoSeeded = booleanPreferencesKey("demo_seeded")
         val baidu = booleanPreferencesKey("baidu_enabled")
+        val recordFollowSystemRotation = booleanPreferencesKey("record_follow_system_rotation")
+        val rawCaptureEnabled = booleanPreferencesKey("raw_capture_enabled")
         val aiMaster = booleanPreferencesKey("ai_master_enabled")
         val aiEventExplain = booleanPreferencesKey("ai_event_explain_enabled")
         val aiWeeklySummary = booleanPreferencesKey("ai_weekly_summary_enabled")
@@ -54,6 +56,8 @@ class SettingsRepository(
                 showDemoData = preferences[Keys.demo] ?: true,
                 demoSeeded = preferences[Keys.demoSeeded] ?: false,
                 baiduEnabled = preferences[Keys.baidu] ?: true,
+                recordFollowSystemRotation = preferences[Keys.recordFollowSystemRotation] ?: false,
+                rawCaptureEnabled = preferences[Keys.rawCaptureEnabled] ?: false,
                 aiMasterEnabled = preferences[Keys.aiMaster] ?: false,
                 aiEventExplainEnabled = preferences[Keys.aiEventExplain] ?: false,
                 aiWeeklySummaryEnabled = preferences[Keys.aiWeeklySummary] ?: false,
@@ -99,6 +103,14 @@ class SettingsRepository(
 
     suspend fun setBaiduEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.baidu] = enabled }
+    }
+
+    suspend fun setRecordFollowSystemRotation(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.recordFollowSystemRotation] = enabled }
+    }
+
+    suspend fun setRawCaptureEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.rawCaptureEnabled] = enabled }
     }
 
     suspend fun setAiMasterEnabled(enabled: Boolean) {

@@ -2,7 +2,6 @@ package com.yujian.drive.ui.screens.home
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -46,7 +45,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,7 +90,6 @@ import com.yujian.drive.ui.theme.LocalYujianPalette
 import com.yujian.drive.ui.timeOfDayGreeting
 import com.yujian.drive.ui.vm.HomeUiState
 import com.yujian.drive.ui.vm.HomeViewModel
-import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(
@@ -108,7 +105,6 @@ fun HomeScreen(
     val palette = LocalYujianPalette.current
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
     var permissionTick by remember { mutableIntStateOf(0) }
 
     val hasLocation = remember(permissionTick) {
@@ -129,38 +125,11 @@ fun HomeScreen(
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        permissionTick++
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.CAMERA] == true
-        if (granted && vm.startRealTrip()) {
-            onOpenRecord()
-        } else {
-            scope.launch { snackbar.showSnackbar("需要定位或相机权限才能记录行程。") }
-        }
-    }
-
-    fun requestPermissionsThenStart() {
-        val permissions = buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.CAMERA)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        permissionLauncher.launch(permissions.toTypedArray())
-    }
-
     fun beginTrip() {
-        if (!hasLocation && !hasCamera) {
-            requestPermissionsThenStart()
-        } else if (vm.startRealTrip()) {
-            onOpenRecord()
-        } else {
-            scope.launch { snackbar.showSnackbar("无法开始记录，请检查权限。") }
-        }
+        // The record screen owns the prepare/start flow. Starting the service
+        // here would skip the camera preview and start a second camera session
+        // from RecordScreen while the service already holds the camera.
+        onOpenRecord()
     }
 
     LaunchedEffect(state.message) {

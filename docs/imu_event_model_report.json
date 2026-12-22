@@ -1,0 +1,470 @@
+{
+  "version": "imu-event-cnn-byd-v2",
+  "window_samples": 100,
+  "sample_rate_hz": 50,
+  "channels": [
+    "longitudinal_accel_mps2",
+    "lateral_accel_mps2",
+    "vertical_accel_mps2",
+    "yaw_rate_rads"
+  ],
+  "labels": [
+    "normal",
+    "harsh_brake",
+    "lateral"
+  ],
+  "mean": [
+    -0.07970952987670898,
+    0.03393995761871338,
+    -0.0069967033341526985,
+    -0.0017315028235316277
+  ],
+  "std": [
+    1.0320353507995605,
+    0.5663012862205505,
+    0.3751295506954193,
+    0.06894809007644653
+  ],
+  "p_threshold": 0.7,
+  "p_threshold_brake": 0.7,
+  "thresholds": {
+    "harsh_brake": 0.7,
+    "lateral": 0.7
+  },
+  "model_bytes": 100564,
+  "source": "BYD Vehicle BMI160 IMU Dataset (Zenodo 10.5281/zenodo.20807506)",
+  "source_license": "CC BY 4.0",
+  "note": "Source logs are ~20 Hz on a car-mounted BMI160 (not a phone). Features were linearly resampled to 50 Hz to match the Android 50 Hz windowing; this adds no information. Labels: 0 normal, 1 harsh brake, 2 lateral (lane change).",
+  "weak_supervision": null,
+  "limitations": [
+    "Public sources are not phone-recording sessions from this team; treat as preliminary.",
+    "CC0 (Harvard Driving Events) event intervals are weak kinematic labels derived from activity-run metadata.",
+    "BYD is car-mounted ~20 Hz; CC0 is phone-mounted ~8.8 Hz. Both resampled to 50 Hz; no new information.",
+    "No speed/GPS speed gate in the offline threshold baseline.",
+    "Sharp-turn, accel and lane-change classes have fewer independent events than braking.",
+    "A7 speed-bump false-alarm criterion remains untested without labelled bump/pothole data."
+  ],
+  "training_windows": 15450,
+  "training_class_counts": [
+    13944.0,
+    670.0,
+    836.0
+  ],
+  "cv_window_accuracy": 0.8693187468920935,
+  "cv_event_level": {
+    "by_class": {
+      "harsh_brake": {
+        "tp": 52,
+        "fp": 2,
+        "fn": 4,
+        "recall": 0.9285714285714286,
+        "precision": 0.9629629629629629,
+        "gt_events": 56
+      },
+      "lateral": {
+        "tp": 28,
+        "fp": 60,
+        "fn": 20,
+        "recall": 0.5833333333333334,
+        "precision": 0.3181818181818182,
+        "gt_events": 48
+      }
+    },
+    "threshold_baseline_harsh_brake": {
+      "tp": 52,
+      "fp": 14,
+      "fn": 4,
+      "recall": 0.9285714285714286,
+      "precision": 0.7878787878787878
+    },
+    "threshold_plus_model_harsh_brake": {
+      "tp": 52,
+      "fp": 13,
+      "fn": 4,
+      "recall": 0.9285714285714286,
+      "precision": 0.8
+    },
+    "by_source": {
+      "byd": {
+        "by_class": {
+          "harsh_brake": {
+            "tp": 52,
+            "fp": 2,
+            "fn": 4,
+            "recall": 0.9285714285714286,
+            "precision": 0.9629629629629629,
+            "gt_events": 56
+          },
+          "lateral": {
+            "tp": 28,
+            "fp": 60,
+            "fn": 20,
+            "recall": 0.5833333333333334,
+            "precision": 0.3181818181818182,
+            "gt_events": 48
+          }
+        },
+        "threshold_baseline_harsh_brake": {
+          "tp": 52,
+          "fp": 14,
+          "fn": 4,
+          "recall": 0.9285714285714286,
+          "precision": 0.7878787878787878
+        },
+        "threshold_plus_model_harsh_brake": {
+          "tp": 52,
+          "fp": 13,
+          "fn": 4,
+          "recall": 0.9285714285714286,
+          "precision": 0.8
+        }
+      },
+      "cc0": {
+        "by_class": {
+          "harsh_brake": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "recall": null,
+            "precision": null,
+            "gt_events": 0
+          },
+          "lateral": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "recall": null,
+            "precision": null,
+            "gt_events": 0
+          }
+        },
+        "threshold_baseline_harsh_brake": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "precision": null
+        },
+        "threshold_plus_model_harsh_brake": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "precision": null
+        }
+      }
+    }
+  },
+  "folds": [
+    {
+      "fold": "fold1",
+      "test_sessions": [
+        "harsh_braking_20260207_090906",
+        "lane_change_20260207_064825"
+      ],
+      "train_windows": 12153,
+      "test_windows": 3297,
+      "train_class_counts": [
+        10950.0,
+        498.0,
+        705.0
+      ],
+      "test_class_counts": [
+        2994,
+        172,
+        131
+      ],
+      "window_confusion_matrix": [
+        [
+          2604,
+          14,
+          376
+        ],
+        [
+          50,
+          122,
+          0
+        ],
+        [
+          75,
+          2,
+          54
+        ]
+      ],
+      "window_accuracy": 0.843190779496512,
+      "event_level": {
+        "harsh_brake": {
+          "tp": 14,
+          "fp": 1,
+          "fn": 1,
+          "gt_events": 15
+        },
+        "lateral": {
+          "tp": 8,
+          "fp": 35,
+          "fn": 4,
+          "gt_events": 12
+        }
+      },
+      "event_level_by_source": {
+        "byd": {
+          "harsh_brake": {
+            "tp": 14,
+            "fp": 1,
+            "fn": 1,
+            "gt_events": 15
+          },
+          "lateral": {
+            "tp": 8,
+            "fp": 35,
+            "fn": 4,
+            "gt_events": 12
+          }
+        },
+        "cc0": {
+          "harsh_brake": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "gt_events": 0
+          },
+          "lateral": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "gt_events": 0
+          }
+        }
+      },
+      "threshold_plus_model_harsh_brake": {
+        "tp": 14,
+        "fp": 5,
+        "fn": 1
+      },
+      "threshold_baseline_harsh_brake": {
+        "tp": 14,
+        "fp": 5,
+        "fn": 1
+      },
+      "mean": [
+        -0.07846592366695404,
+        0.028037725016474724,
+        -0.008355679921805859,
+        -0.002039926592260599
+      ],
+      "std": [
+        1.0308685302734375,
+        0.5459643602371216,
+        0.38649025559425354,
+        0.072235107421875
+      ]
+    },
+    {
+      "fold": "fold2",
+      "test_sessions": [
+        "harsh_braking_20260207_091557",
+        "lane_change_20260207_065922"
+      ],
+      "train_windows": 12665,
+      "test_windows": 2785,
+      "train_class_counts": [
+        11634.0,
+        370.0,
+        661.0
+      ],
+      "test_class_counts": [
+        2310,
+        300,
+        175
+      ],
+      "window_confusion_matrix": [
+        [
+          2146,
+          44,
+          120
+        ],
+        [
+          14,
+          286,
+          0
+        ],
+        [
+          101,
+          0,
+          74
+        ]
+      ],
+      "window_accuracy": 0.8998204667863555,
+      "event_level": {
+        "harsh_brake": {
+          "tp": 22,
+          "fp": 0,
+          "fn": 2,
+          "gt_events": 24
+        },
+        "lateral": {
+          "tp": 6,
+          "fp": 17,
+          "fn": 2,
+          "gt_events": 8
+        }
+      },
+      "event_level_by_source": {
+        "byd": {
+          "harsh_brake": {
+            "tp": 22,
+            "fp": 0,
+            "fn": 2,
+            "gt_events": 24
+          },
+          "lateral": {
+            "tp": 6,
+            "fp": 17,
+            "fn": 2,
+            "gt_events": 8
+          }
+        },
+        "cc0": {
+          "harsh_brake": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "gt_events": 0
+          },
+          "lateral": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "gt_events": 0
+          }
+        }
+      },
+      "threshold_plus_model_harsh_brake": {
+        "tp": 22,
+        "fp": 0,
+        "fn": 2
+      },
+      "threshold_baseline_harsh_brake": {
+        "tp": 22,
+        "fp": 1,
+        "fn": 2
+      },
+      "mean": [
+        -0.05308914557099342,
+        0.03216511383652687,
+        -0.003324911929666996,
+        -0.001926593016833067
+      ],
+      "std": [
+        1.0002310276031494,
+        0.5835685729980469,
+        0.386431485414505,
+        0.07335676997900009
+      ]
+    },
+    {
+      "fold": "fold3",
+      "test_sessions": [
+        "harsh_braking_20260207_092312",
+        "lane_change_20260207_070340"
+      ],
+      "train_windows": 11477,
+      "test_windows": 3973,
+      "train_class_counts": [
+        10699.0,
+        472.0,
+        306.0
+      ],
+      "test_class_counts": [
+        3245,
+        198,
+        530
+      ],
+      "window_confusion_matrix": [
+        [
+          3134,
+          47,
+          64
+        ],
+        [
+          2,
+          196,
+          0
+        ],
+        [
+          405,
+          0,
+          125
+        ]
+      ],
+      "window_accuracy": 0.8696199345582684,
+      "event_level": {
+        "harsh_brake": {
+          "tp": 16,
+          "fp": 1,
+          "fn": 1,
+          "gt_events": 17
+        },
+        "lateral": {
+          "tp": 14,
+          "fp": 8,
+          "fn": 14,
+          "gt_events": 28
+        }
+      },
+      "event_level_by_source": {
+        "byd": {
+          "harsh_brake": {
+            "tp": 16,
+            "fp": 1,
+            "fn": 1,
+            "gt_events": 17
+          },
+          "lateral": {
+            "tp": 14,
+            "fp": 8,
+            "fn": 14,
+            "gt_events": 28
+          }
+        },
+        "cc0": {
+          "harsh_brake": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "gt_events": 0
+          },
+          "lateral": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "gt_events": 0
+          }
+        }
+      },
+      "threshold_plus_model_harsh_brake": {
+        "tp": 16,
+        "fp": 8,
+        "fn": 1
+      },
+      "threshold_baseline_harsh_brake": {
+        "tp": 16,
+        "fp": 8,
+        "fn": 1
+      },
+      "mean": [
+        -0.08868759870529175,
+        0.03628629818558693,
+        -0.004761646501719952,
+        -4.8242698539979756e-05
+      ],
+      "std": [
+        1.010444164276123,
+        0.5955824255943298,
+        0.39751338958740234,
+        0.0717102512717247
+      ]
+    }
+  ],
+  "keras_vs_tflite_max_abs_delta": 1.1920928955078125e-07
+}

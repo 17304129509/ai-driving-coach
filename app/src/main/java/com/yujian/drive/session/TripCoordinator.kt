@@ -33,6 +33,7 @@ class TripCoordinator(
             putExtra(TripRecorderService.EXTRA_VIDEO, settings.videoEnabled)
             putExtra(TripRecorderService.EXTRA_ECONOMY, settings.economyMode)
             putExtra(TripRecorderService.EXTRA_BAIDU, settings.baiduEnabled)
+            putExtra(TripRecorderService.EXTRA_RAW_CAPTURE, settings.rawCaptureEnabled)
         }
         return runCatching {
             startForegroundService(context, intent)
@@ -47,6 +48,14 @@ class TripCoordinator(
     fun stopRealTrip() {
         val intent = Intent(context, TripRecorderService::class.java).apply {
             action = TripRecorderService.ACTION_STOP
+        }
+        runCatching { context.startService(intent) }
+    }
+
+    /** Ask the running foreground service to rebuild its camera pipeline once. */
+    fun retryCamera() {
+        val intent = Intent(context, TripRecorderService::class.java).apply {
+            action = TripRecorderService.ACTION_RETRY_CAMERA
         }
         runCatching { context.startService(intent) }
     }

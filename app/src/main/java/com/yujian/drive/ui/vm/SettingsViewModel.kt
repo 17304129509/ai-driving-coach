@@ -61,6 +61,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepository.setVideoEnabled(enabled) }
     }
 
+    fun setRawCaptureEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setRawCaptureEnabled(enabled) }
+    }
+
     fun setEconomyMode(enabled: Boolean) {
         viewModelScope.launch { container.settingsRepository.setEconomyMode(enabled) }
     }

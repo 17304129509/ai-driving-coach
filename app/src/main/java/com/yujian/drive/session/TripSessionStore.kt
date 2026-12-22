@@ -19,12 +19,14 @@ class TripSessionStore {
     val promptPulse: MutableStateFlow<PromptRecord?> = MutableStateFlow(null)
     val message: MutableStateFlow<String?> = MutableStateFlow(null)
     val isDemo: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val captureStatus: MutableStateFlow<CaptureStatus> = MutableStateFlow(CaptureStatus())
 
     fun beginDemo() {
         isDemo.value = true
         phase.value = SessionPhase.RECORDING
         promptPulse.value = null
         message.value = null
+        captureStatus.value = CaptureStatus()
     }
 
     fun beginReal() {
@@ -32,6 +34,7 @@ class TripSessionStore {
         phase.value = SessionPhase.RECORDING
         promptPulse.value = null
         message.value = null
+        captureStatus.value = CaptureStatus()
     }
 
     fun finish(tripId: String?) {
@@ -39,6 +42,7 @@ class TripSessionStore {
         phase.value = SessionPhase.IDLE
         snapshot.value = null
         isDemo.value = false
+        captureStatus.value = CaptureStatus()
     }
 
     fun fail(message: String) {
@@ -46,6 +50,7 @@ class TripSessionStore {
         snapshot.value = null
         isDemo.value = false
         this.message.value = message
+        captureStatus.value = CaptureStatus()
     }
 
     fun consumeMessage() {
