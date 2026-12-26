@@ -1,0 +1,60 @@
+{
+  "driverKey": "drv_hash_a1b2c3d4",
+  "source": "REAL",
+  "periodDays": 7,
+  "periodEndDate": "2026-12-15",
+  "correctionVersion": 1,
+  "currentStats": {
+    "tripCount": 5,
+    "distanceKm": 68.4,
+    "totalEvents": 4,
+    "relapseCount": 1,
+    "resolvedCount": 1,
+    "eventCountsByType": {
+      "TAILGATING": 2,
+      "HARSH_BRAKE": 2
+    },
+    "sceneCounts": {
+      "HIGHWAY": 2,
+      "INTERSECTION": 2
+    },
+    "validFollowingMinutes": 42.5
+  },
+  "previousStats": {
+    "tripCount": 4,
+    "distanceKm": 52.0,
+    "totalEvents": 6,
+    "relapseCount": 3,
+    "resolvedCount": 0,
+    "eventCountsByType": {
+      "TAILGATING": 4,
+      "HARSH_BRAKE": 2
+    },
+    "sceneCounts": {
+      "HIGHWAY": 4,
+      "INTERSECTION": 2
+    },
+    "validFollowingMinutes": 35.0
+  },
+  "eventSamples": [
+    {
+      "eventType": "TAILGATING",
+      "scene": "HIGHWAY",
+      "timeLabel": "晚高峰",
+      "speedKph": 76.8,
+      "timeHeadwaySeconds": 0.68,
+      "durationSeconds": 2.4
+    },
+    {
+      "eventType": "HARSH_BRAKE",
+      "scene": "INTERSECTION",
+      "timeLabel": "早高峰",
+      "speedKph": 42.0,
+      "durationSeconds": 1.3
+    }
+  ],
+  "resolvedHabits": [
+    "匝道并线跟车过近"
+  ],
+  "driverGoal": "高速看到前车尾灯先松油，保留 2 秒车距"
+}

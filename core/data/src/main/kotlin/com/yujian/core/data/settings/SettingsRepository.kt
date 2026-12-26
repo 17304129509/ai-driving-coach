@@ -30,6 +30,10 @@ class SettingsRepository(
         val demo = booleanPreferencesKey("show_demo_data")
         val demoSeeded = booleanPreferencesKey("demo_seeded")
         val baidu = booleanPreferencesKey("baidu_enabled")
+        val aiMaster = booleanPreferencesKey("ai_master_enabled")
+        val aiEventExplain = booleanPreferencesKey("ai_event_explain_enabled")
+        val aiWeeklySummary = booleanPreferencesKey("ai_weekly_summary_enabled")
+        val aiProxyUrl = stringPreferencesKey("ai_proxy_base_url")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data
@@ -50,6 +54,10 @@ class SettingsRepository(
                 showDemoData = preferences[Keys.demo] ?: true,
                 demoSeeded = preferences[Keys.demoSeeded] ?: false,
                 baiduEnabled = preferences[Keys.baidu] ?: true,
+                aiMasterEnabled = preferences[Keys.aiMaster] ?: false,
+                aiEventExplainEnabled = preferences[Keys.aiEventExplain] ?: false,
+                aiWeeklySummaryEnabled = preferences[Keys.aiWeeklySummary] ?: false,
+                aiProxyBaseUrl = preferences[Keys.aiProxyUrl].orEmpty(),
             )
         }
 
@@ -91,5 +99,27 @@ class SettingsRepository(
 
     suspend fun setBaiduEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.baidu] = enabled }
+    }
+
+    suspend fun setAiMasterEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[Keys.aiMaster] = enabled
+            if (!enabled) {
+                it[Keys.aiEventExplain] = false
+                it[Keys.aiWeeklySummary] = false
+            }
+        }
+    }
+
+    suspend fun setAiEventExplainEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.aiEventExplain] = enabled }
+    }
+
+    suspend fun setAiWeeklySummaryEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.aiWeeklySummary] = enabled }
+    }
+
+    suspend fun setAiProxyBaseUrl(url: String) {
+        context.settingsDataStore.edit { it[Keys.aiProxyUrl] = url.trim() }
     }
 }

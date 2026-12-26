@@ -69,6 +69,22 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepository.setBaiduEnabled(enabled) }
     }
 
+    fun setAiMasterEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setAiMasterEnabled(enabled) }
+    }
+
+    fun setAiEventExplainEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setAiEventExplainEnabled(enabled) }
+    }
+
+    fun setAiWeeklySummaryEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setAiWeeklySummaryEnabled(enabled) }
+    }
+
+    fun setAiProxyBaseUrl(url: String) {
+        viewModelScope.launch { container.settingsRepository.setAiProxyBaseUrl(url) }
+    }
+
     fun deleteDemoData() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {

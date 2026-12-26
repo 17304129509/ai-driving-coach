@@ -20,10 +20,18 @@
 
 ## 模型
 
-- 文件：`app/src/main/assets/efficientdet_lite0.tflite`
-- 来源：TensorFlow 官方 Task Library 示例模型（EfficientDet-Lite0，COCO 80 类，metadata 版本）
-- 用途：只保留 car / truck / bus / motorcycle 类别，用于前车检测；不用于人脸、车牌或身份识别。
-- 模型随 APK 打包，不联网下载。
+- `app/src/main/assets/yolo11n_road8_int8.tflite`（默认首选，2.77 MB，INT8 权重量化）
+  - 基础架构：Ultralytics YOLO11n（AGPL-3.0，参赛非商业研究复现）
+  - 微调数据：BDD100K（BSD-3-Clause）车视切片 + KITTI Tracking 训练集 13 条序列（CC BY-NC-SA 3.0）+ Stanford Cars（非商业研究），统一 8 类（`Person/Car/Van/Bus/Truck/MotorBike/Bike/Tricycle`），应用端保留 5 类机动车（`car/van/bus/truck/motorcycle`）。
+- `app/src/main/assets/yolo26n_road8_int8.tflite`（A/B 可切换候选，2.66 MB，端到端免 NMS）
+  - 基础架构：Ultralytics YOLO26n（AGPL-3.0，参赛非商业研究复现），同源道路 8 类微调。
+- `app/src/main/assets/efficientdet_lite0.tflite`（基线与降级回退，4.4 MB）
+  - 来源：TensorFlow 官方 Task Library 示例模型（EfficientDet-Lite0，COCO 80 类，Apache-2.0），保留 `car/truck/bus/motorcycle`。
+- `app/src/main/assets/ufld_lite_int8.tflite`（M16 车道线模型，3.24 MB，全 INT8 量化）
+  - 架构参考：Ultra-Fast-Lane-Detection 行锚分类框架（Qin et al., ECCV 2020, MIT License），轻量深度可分离卷积骨干自训，失败自动回退纯 Kotlin 几何车道检测。
+- `app/src/main/assets/dfine_nano_veh_int8.tflite`（Slow-Fast 低频移动端 Transformer 审计器，4.34 MB，W8-DRQ INT8 纯 LiteRT 内建算子）
+  - 来源：D-FINE-Nano (`ustc-community/dfine-nano-coco`, 3.77M 参数, **Apache-2.0 License**)，导出时将 `F.grid_sample` 与编码器 Top-300 `gather` 替换为纯内建双线性 1D `GATHER` 并冻结静态 2D 位置编码，保留 4 类机动车（`car/motorcycle/bus/truck`），严格在快速 YOLO 就绪后异步低频（~1 Hz）懒加载，零冷启动影响。
+- 所有模型均随 APK 离线打包，不联网下载，不用于人脸、车牌或身份识别。
 
 ## 字体
 

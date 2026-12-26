@@ -139,4 +139,25 @@ class SceneHmmTest {
         assertEquals(RoadScene.RAMP, segments[1].scene)
         assertEquals(21000L, segments[1].endMillis)
     }
+
+    @Test
+    fun onlineAndOfflineModes_produceSeparateModesPosteriorsAndConfusionMatrix() {
+        val hmm = SceneHmm()
+        val highway = (0 until 5).map { features(it * 5000L, 28.0, 0.0, 0.001, 5.0) }
+        val congestion = (5 until 10).map { features(it * 5000L, 4.0, 0.7, 0.002, 8.0) }
+        val allFeatures = highway + congestion
+        val gt = List(5) { RoadScene.HIGHWAY } + List(5) { RoadScene.CONGESTION }
+
+        val online = allFeatures.map { hmm.update(it) }
+        assertTrue(online.all { it.inferenceMode == com.yujian.core.domain.model.SceneInferenceMode.ONLINE_FORWARD })
+        assertTrue(online.all { it.posteriorDistribution.size == 6 })
+        assertTrue(online.all { kotlin.math.abs(it.posteriorDistribution.values.sum() - 1.0) < 1e-4 })
+
+        val offline = SceneHmm().decode(allFeatures)
+        assertTrue(offline.all { it.inferenceMode == com.yujian.core.domain.model.SceneInferenceMode.OFFLINE_VITERBI })
+        val summary = hmm.evaluateConfusion(gt, offline)
+        assertEquals(10, summary.totalWindows)
+        assertTrue("offline accuracy=${summary.accuracy}", summary.accuracy >= 0.8)
+        assertTrue(summary.confusionMatrix.containsKey(RoadScene.HIGHWAY))
+    }
 }
