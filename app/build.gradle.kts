@@ -16,6 +16,10 @@ val releaseStoreFile: String? = localProps.getProperty("release.storeFile")
 val releaseStorePassword: String? = localProps.getProperty("release.storePassword")
 val releaseKeyAlias: String? = localProps.getProperty("release.keyAlias")
 val releaseKeyPassword: String? = localProps.getProperty("release.keyPassword")
+val appVersionCode: Int = (providers.gradleProperty("appVersionCode").orNull
+    ?: System.getenv("APP_VERSION_CODE"))?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+val appVersionName: String = (providers.gradleProperty("appVersionName").orNull
+    ?: System.getenv("APP_VERSION_NAME"))?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
 android {
     namespace = "com.yujian.drive"
@@ -25,8 +29,8 @@ android {
         applicationId = "com.yujian.drive"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }

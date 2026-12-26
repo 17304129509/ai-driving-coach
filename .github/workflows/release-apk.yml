@@ -28,7 +28,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve release tag
+      - name: Resolve release tag & monotonic versionCode
         id: meta
         run: |
           set -euo pipefail
@@ -43,9 +43,27 @@ jobs:
               PRERELEASE="false"
             fi
           fi
+          VERSION_NAME="${TAG#v}"
+          VERSION_CODE=$(python3 - "$VERSION_NAME" "${GITHUB_RUN_NUMBER}" <<'PY'
+          import re, sys
+          ver, run_no = sys.argv[1], int(sys.argv[2])
+          m = re.match(r'^(\d+)\.(\d+)\.(\d+)(?:[-.]([A-Za-z]+)\.?(\d*))?', ver)
+          if m:
+              maj, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+              code = 1000 + maj * 1_000_000 + minor * 10_000 + patch * 100
+              if m.group(4):
+                  pre_num = int(m.group(5)) if m.group(5) else 1
+                  code = code - 50 + min(pre_num, 49)
+              print(max(2, code))
+          else:
+              print(1000 + run_no)
+          PY
+          )
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "Release tag: $TAG (prerelease=$PRERELEASE)"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "Release tag=$TAG versionName=$VERSION_NAME versionCode=$VERSION_CODE (prerelease=$PRERELEASE)"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -74,6 +92,7 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           BAIDU_AK: ${{ secrets.BAIDU_AK }}
         run: |
           set -euo pipefail
@@ -83,6 +102,12 @@ jobs:
 
           if [ -n "${BAIDU_AK:-}" ]; then
             printf 'baidu.ak=%s\n' "$BAIDU_AK" >> local.properties
+          fi
+
+          if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+            echo "Restored persistent debug keystore."
           fi
 
           if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ] && [ -n "${RELEASE_STORE_PASSWORD:-}" ] && [ -n "${RELEASE_KEY_ALIAS:-}" ] && [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then
@@ -113,12 +138,16 @@ jobs:
       - name: Assemble Release APK
         run: |
           ./gradlew :app:assembleRelease \
+            -PappVersionCode="${{ steps.meta.outputs.version_code }}" \
+            -PappVersionName="${{ steps.meta.outputs.version_name }}" \
             --no-daemon --max-workers=2 --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
       - name: Assemble Debug APK
         run: |
           ./gradlew :app:assembleDebug \
+            -PappVersionCode="${{ steps.meta.outputs.version_code }}" \
+            -PappVersionName="${{ steps.meta.outputs.version_name }}" \
             --no-daemon --max-workers=2 --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
@@ -151,8 +180,10 @@ jobs:
           {
             echo "## Yujian Android Release \`${TAG}\`"
             echo ""
+            echo "- **Version**: \`versionName=${{ steps.meta.outputs.version_name }}\` · \`versionCode=${{ steps.meta.outputs.version_code }}\`（支持后续版本直接覆盖升级，保留本地历史行程与驾驶员数据）"
             if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
-              echo "- **Signing Status**: Signed Release APK (\`yujian-${TAG}-release-signed.apk\`, verified by \`apksigner\`)"
+              echo "- **Recommended APK**: **\`yujian-${TAG}-release-signed.apk\`**（固定正式签名，经 \`apksigner\` 验签，推荐直接安装与长期覆盖更新）"
+              echo "- **Upgrade Note**: 若手机上之前装过 \`v0.0.1–v0.0.3\`（临时随机调试签名），首次切换至固定正式版需先卸载一次旧包；此后升级均支持直接覆盖安装。"
             else
               echo "- **Signing Status**: Signing secrets not configured yet — install \`yujian-${TAG}-debug.apk\` directly on Android devices (or configure \`RELEASE_KEYSTORE_BASE64\` secrets per \`docs/CI_CD.md\` for signed Release APKs)."
             fi
@@ -179,4 +210,4 @@ jobs:
       - name: Cleanup sensitive temp files
         if: always()
         run: |
-          rm -f local.properties "${RUNNER_TEMP}/yujian-release.keystore"
+          rm -f local.properties "${RUNNER_TEMP}/yujian-release.keystore" "$HOME/.android/debug.keystore"

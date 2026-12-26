@@ -114,9 +114,11 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
-      - name: Normalize gradlew & prepare CI local.properties
+      - name: Normalize gradlew, restore persistent debug keystore & resolve version
+        id: prep
         env:
           BAIDU_AK: ${{ secrets.BAIDU_AK }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           sed -i 's/\r$//' gradlew
@@ -125,6 +127,16 @@ jobs:
             printf 'baidu.ak=%s\n' "$BAIDU_AK" > local.properties
             echo "Configured optional BAIDU_AK from GitHub Secrets."
           fi
+          if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+            echo "Restored persistent CI debug keystore for in-place overwrite upgrades."
+          fi
+          APP_VERSION_CODE=$(( 10 + GITHUB_RUN_NUMBER ))
+          APP_VERSION_NAME="0.0.0-ci.${GITHUB_RUN_NUMBER}.${GITHUB_SHA::7}"
+          echo "version_code=${APP_VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${APP_VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved CI build version: code=${APP_VERSION_CODE}, name=${APP_VERSION_NAME}-dev"
 
       - name: Run JVM & Android unit tests
         run: |
@@ -141,6 +153,8 @@ jobs:
       - name: Assemble Debug APK & AndroidTest APK
         run: |
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest \
+            -PappVersionCode="${{ steps.prep.outputs.version_code }}" \
+            -PappVersionName="${{ steps.prep.outputs.version_name }}" \
             --no-daemon --max-workers=2 --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
@@ -148,6 +162,8 @@ jobs:
         if: ${{ inputs.build_unsigned_release == true }}
         run: |
           ./gradlew :app:assembleRelease \
+            -PappVersionCode="${{ steps.prep.outputs.version_code }}" \
+            -PappVersionName="${{ steps.prep.outputs.version_name }}" \
             --no-daemon --max-workers=2 --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
@@ -234,6 +250,6 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      - name: Cleanup CI local.properties
+      - name: Cleanup CI secrets & temp files
         if: always()
-        run: rm -f local.properties
+        run: rm -f local.properties "$HOME/.android/debug.keystore"
