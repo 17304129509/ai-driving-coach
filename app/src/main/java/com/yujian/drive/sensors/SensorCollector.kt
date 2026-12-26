@@ -22,6 +22,7 @@ class SensorCollector(
     context: Context,
     private val onImu: (ImuSample) -> Unit,
     private val onAttitude: (AttitudeSample) -> Unit,
+    private val clock: SessionClock = SessionClock.start(),
 ) : SensorEventListener {
 
     private val sensorManager = context.getSystemService(SensorManager::class.java)
@@ -67,7 +68,7 @@ class SensorCollector(
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> {
-                val timestamp = System.currentTimeMillis()
+                val timestamp = clock.wallMillisForElapsedNanos(event.timestamp)
                 onImu(
                     ImuSample(
                         timestampMillis = timestamp,
@@ -96,7 +97,7 @@ class SensorCollector(
                     }
                     onAttitude(
                         AttitudeSample(
-                            timestampMillis = System.currentTimeMillis(),
+                            timestampMillis = clock.wallMillisForElapsedNanos(event.timestamp),
                             qx = event.values[0],
                             qy = event.values[1],
                             qz = event.values[2],

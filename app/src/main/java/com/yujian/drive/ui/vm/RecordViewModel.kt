@@ -9,6 +9,7 @@ import com.yujian.core.data.settings.AppSettings
 import com.yujian.core.domain.model.PromptRecord
 import com.yujian.core.domain.pipeline.LiveTripSnapshot
 import com.yujian.drive.data.AppContainer
+import com.yujian.drive.session.CaptureStatus
 import com.yujian.drive.session.SessionPhase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +25,7 @@ data class RecordUiState(
     val isDemo: Boolean = false,
     val lastFinishedTripId: String? = null,
     val settings: AppSettings = AppSettings(),
+    val captureStatus: CaptureStatus = CaptureStatus(),
 )
 
 class RecordViewModel(private val container: AppContainer) : ViewModel() {
@@ -54,6 +56,11 @@ class RecordViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.settingsRepository.settings.collect { settings -> _state.update { it.copy(settings = settings) } }
         }
+        viewModelScope.launch {
+            container.sessionStore.captureStatus.collect { status ->
+                _state.update { it.copy(captureStatus = status) }
+            }
+        }
     }
 
     fun startRealTrip() {
@@ -69,6 +76,22 @@ class RecordViewModel(private val container: AppContainer) : ViewModel() {
             container.demoRunner.stop()
         } else {
             container.tripCoordinator.stopRealTrip()
+        }
+    }
+
+    fun retryCamera() {
+        container.tripCoordinator.retryCamera()
+    }
+
+    fun setRecordFollowSystemRotation(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setRecordFollowSystemRotation(enabled)
+        }
+    }
+
+    fun setRawCaptureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setRawCaptureEnabled(enabled)
         }
     }
 

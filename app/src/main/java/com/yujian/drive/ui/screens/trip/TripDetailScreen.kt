@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +31,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,11 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected as semanticSelected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -71,16 +71,18 @@ import com.yujian.core.domain.model.AnalyzedTrip
 import com.yujian.core.domain.model.DrivingEvent
 import com.yujian.core.domain.model.EventType
 import com.yujian.core.domain.model.FeedbackVerdict
-import com.yujian.core.domain.model.PromptAction
 import com.yujian.core.domain.model.PromptRecord
 import com.yujian.core.domain.model.TripSource
 import com.yujian.drive.data.AppContainer
 import com.yujian.drive.ui.components.AiCapabilitiesDetailContent
 import com.yujian.drive.ui.components.ConfidenceMeter
+import com.yujian.drive.ui.components.ErrorState
 import com.yujian.drive.ui.components.EventEvidenceBar
+import com.yujian.drive.ui.components.LoadingState
+import com.yujian.drive.ui.components.NonCountingBadge
+import com.yujian.drive.ui.components.NoticeBanner
 import com.yujian.drive.ui.components.Pill
 import com.yujian.drive.ui.components.RouteCanvas
-import com.yujian.drive.ui.components.SceneChip
 import com.yujian.drive.ui.components.SceneTimeline
 import com.yujian.drive.ui.components.SectionTitle
 import com.yujian.drive.ui.components.StatBlock
@@ -93,10 +95,13 @@ import com.yujian.drive.ui.formatDuration
 import com.yujian.drive.ui.formatRate
 import com.yujian.drive.ui.formatSpeedKph
 import com.yujian.drive.ui.formatTime
+import com.yujian.drive.ui.nonCountingNote
+import com.yujian.drive.ui.sourceDetailLabel
 import com.yujian.drive.ui.theme.LocalYujianPalette
 import com.yujian.drive.ui.vm.TripDetailViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -104,6 +109,7 @@ import kotlin.math.abs
 fun TripDetailScreen(
     container: AppContainer,
     tripId: String,
+    initialEventId: String? = null,
     onBack: () -> Unit,
 ) {
     val vm: TripDetailViewModel = viewModel(factory = TripDetailViewModel.factory(container))
@@ -112,12 +118,17 @@ fun TripDetailScreen(
     val palette = LocalYujianPalette.current
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
     var selectedEventId by remember { mutableStateOf<String?>(null) }
     var showAiCapabilities by remember { mutableStateOf(false) }
+    var locatedEventKey by remember(tripId, initialEventId) { mutableStateOf<String?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val aiSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    LaunchedEffect(tripId) { vm.load(tripId) }
+    LaunchedEffect(tripId) {
+        selectedEventId = null
+        vm.load(tripId)
+    }
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)
@@ -168,35 +179,79 @@ fun TripDetailScreen(
         }
     }
 
+    val videoPath = trip?.videoPath
+    val videoMissing = remember(videoPath) {
+        !videoPath.isNullOrBlank() && !File(videoPath).exists()
+    }
+
+    LaunchedEffect(trip?.id, initialEventId, state.isLoading) {
+        val target = initialEventId ?: return@LaunchedEffect
+        val loaded = trip ?: return@LaunchedEffect
+        if (state.isLoading || locatedEventKey == target) return@LaunchedEffect
+        val eventIndex = loaded.events.indexOfFirst { it.id == target }
+        if (eventIndex < 0) {
+            locatedEventKey = target
+            snackbar.showSnackbar("未找到要定位的事件，可能已被删除。")
+            return@LaunchedEffect
+        }
+        val publicReplay = loaded.source == TripSource.PUBLIC_REPLAY
+        val startIndex = eventListStartIndex(
+            publicReplay = publicReplay,
+            hasScenes = loaded.sceneSegments.isNotEmpty(),
+            showVideoWarning = !publicReplay && videoMissing,
+        )
+        listState.animateScrollToItem(startIndex + eventIndex)
+        locatedEventKey = target
+        selectedEventId = target
+    }
+
     Box(Modifier.fillMaxSize().background(palette.background)) {
         Column(Modifier.fillMaxSize()) {
             TripTopBar(
-                trip = trip,
                 onBack = onBack,
-                onShare = trip?.takeUnless { it.source == TripSource.PUBLIC_REPLAY }?.let { current -> { shareTrip(context, current) } },
+                onShare = trip?.takeIf { it.source == TripSource.REAL }?.let { current -> { shareTrip(context, current) } },
             )
             if (state.isLoading && trip == null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = palette.accent)
-                }
+                LoadingState(Modifier.fillMaxSize())
             } else if (trip == null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("没有找到这段行程。", color = palette.textSecondary)
+                val title = when {
+                    state.ownerId == "" -> "还没有驾驶员档案"
+                    state.notFound -> "没有找到这段行程。"
+                    else -> "行程读取失败"
+                }
+                Box(
+                    Modifier.fillMaxSize().padding(20.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    ErrorState(
+                        title = title,
+                        detail = state.error ?: "读取行程失败，请重试。",
+                        onRetry = { vm.load(tripId, force = true) },
+                    )
                 }
             } else {
                 val publicReplay = trip.source == TripSource.PUBLIC_REPLAY
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 40.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     if (publicReplay) item {
                         YujianCard {
-                            Text(trip.notes ?: "道路回放", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                            Text("公开道路回放 · %.1f 秒 · %d 条记录".format(trip.durationSeconds, trip.eventCount),
-                                color = palette.textSecondary)
-                            if (trip.eligibleFollowMs > 0) Text(
-                                "可核验的主线跟车 %.1f 秒".format(trip.eligibleFollowMs / 1_000.0),
+                            Text(
+                                text = trip.notes ?: "道路回放",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = palette.textPrimary,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${trip.source.sourceDetailLabel()} · %.1f 秒 · %d 条记录".format(
+                                    trip.durationSeconds,
+                                    trip.eventCount,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textSecondary,
                             )
                         }
@@ -219,16 +274,12 @@ fun TripDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Pill(
-                                    text = formatDateWithWeekday(trip.startedAtMillis),
-                                    color = palette.textSecondary,
+                                    text = trip.source.sourceDetailLabel(),
+                                    color = palette.accent,
                                     background = palette.background.copy(alpha = 0.72f),
                                 )
-                                if (trip.source == TripSource.DEMO || trip.source == TripSource.PREVIEW) {
-                                    Pill(
-                                        text = "示例",
-                                        color = palette.accent,
-                                        background = palette.background.copy(alpha = 0.72f),
-                                    )
+                                trip.source.nonCountingNote?.let { note ->
+                                    NonCountingBadge(note)
                                 }
                             }
                             Row(
@@ -251,6 +302,14 @@ fun TripDetailScreen(
                         }
                     }
 
+                    if (!publicReplay && videoMissing) item {
+                        NoticeBanner(
+                            text = "视频文件缺失，时间轴与文字记录仍可查看。",
+                            icon = Icons.Rounded.Info,
+                            color = palette.negative,
+                        )
+                    }
+
                     if (!publicReplay) item {
                         TripStats(trip)
                     }
@@ -258,25 +317,15 @@ fun TripDetailScreen(
                     if (trip.sceneSegments.isNotEmpty()) {
                         item {
                             YujianCard {
-                                SectionTitle(
-                                    title = "这段路",
-                                    subtitle = "场景来自 IMU、定位与后摄的融合推断；没有地图 Key 也能工作。",
-                                )
+                                SectionTitle(title = "这段路")
                                 Spacer(Modifier.height(14.dp))
                                 SceneTimeline(trip.sceneSegments)
                             }
                         }
                     }
 
-                    if (!publicReplay) item {
-                        TripNarrative(trip, state.prompts)
-                    }
-
                     item {
-                        SectionTitle(
-                            title = "事件卡",
-                            subtitle = "每一张卡只讲一件事：发生了什么、为什么、你做了什么、下次怎么做。",
-                        )
+                        SectionTitle(title = "事件卡")
                     }
 
                     if (trip.events.isEmpty()) {
@@ -299,53 +348,21 @@ fun TripDetailScreen(
                                             style = MaterialTheme.typography.titleMedium,
                                             color = palette.textPrimary,
                                         )
-                                        Text(
-                                            if (publicReplay) "这段回放未生成疑似短时距记录。"
-                                            else "继续保持 2 秒车距；下一次行程会重新建立基线。",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = palette.textSecondary,
-                                        )
                                     }
                                 }
                             }
                         }
                     } else {
                         items(trip.events, key = { it.id }) { event ->
-                            EventRow(event = event, prompt = state.prompts.firstOrNull { it.eventId == event.id },
-                                tripStart = trip.startedAtMillis, onClick = { selectedEventId = event.id })
+                            EventRow(
+                                event = event,
+                                prompt = state.prompts.firstOrNull { it.eventId == event.id },
+                                tripStart = trip.startedAtMillis,
+                                onClick = { selectedEventId = event.id },
+                            )
                         }
                     }
 
-                    if (!publicReplay && trip.dataQuality.degradations.isNotEmpty()) {
-                        item {
-                            YujianCard {
-                                Row(verticalAlignment = Alignment.Top) {
-                                    Icon(
-                                        Icons.Rounded.Info,
-                                        null,
-                                        tint = palette.accent,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Column {
-                                        Text(
-                                            "数据说明",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = palette.textPrimary,
-                                        )
-                                        Spacer(Modifier.height(4.dp))
-                                        trip.dataQuality.degradations.forEach { line ->
-                                            Text(
-                                                "· $line",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = palette.textSecondary,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -393,7 +410,7 @@ fun TripDetailScreen(
 }
 
 @Composable
-private fun TripTopBar(trip: AnalyzedTrip?, onBack: () -> Unit, onShare: (() -> Unit)?) {
+private fun TripTopBar(onBack: () -> Unit, onShare: (() -> Unit)?) {
     val palette = LocalYujianPalette.current
     Row(
         modifier = Modifier
@@ -405,20 +422,15 @@ private fun TripTopBar(trip: AnalyzedTrip?, onBack: () -> Unit, onShare: (() -> 
         IconButton(onClick = onBack) {
             Icon(Icons.Rounded.ArrowBack, "返回", tint = palette.textPrimary)
         }
-        Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(
-                text = "行程详情",
-                style = MaterialTheme.typography.titleLarge,
-                color = palette.textPrimary,
-            )
-            if (trip != null) {
-                Text(
-                    text = "${formatTime(trip.startedAtMillis)} · ${formatDateWithWeekday(trip.startedAtMillis)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary,
-                )
-            }
-        }
+        Text(
+            text = "行程详情",
+            style = MaterialTheme.typography.titleLarge,
+            color = palette.textPrimary,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 4.dp)
+                .semantics { heading() },
+        )
         if (onShare != null) {
             IconButton(onClick = onShare) {
                 Icon(Icons.Rounded.Share, "分享", tint = palette.textSecondary)
@@ -470,77 +482,16 @@ private fun TripStats(trip: AnalyzedTrip) {
             modifier = Modifier.fillMaxWidth(),
             color = palette.positive,
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "本次数据完整度 ${(trip.dataQuality.score * 100).toInt()}%",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textTertiary,
-        )
     }
 }
 
 @Composable
-private fun TripNarrative(trip: AnalyzedTrip, prompts: List<PromptRecord>) {
-    val palette = LocalYujianPalette.current
-    val quiet = prompts.count { it.action == PromptAction.DEFER }
-    val spoken = prompts.count { it.channel == com.yujian.core.domain.model.PromptChannel.VOICE }
-    val haptic = prompts.count { it.channel == com.yujian.core.domain.model.PromptChannel.HAPTIC }
-    val summary = buildString {
-        append("这段 ")
-        append(String.format(java.util.Locale.CHINA, "%.1f", trip.distanceKm))
-        append(" 公里里，识别到 ")
-        append(trip.eventCount)
-        append(" 个事件")
-        if (trip.tailgatingCount > 0) {
-            append("，其中跟车过近 ")
-            append(trip.tailgatingCount)
-            append(" 次")
-        }
-        append("。")
-        if (spoken > 0) append("行车中语音提醒 $spoken 次")
-        if (haptic > 0) {
-            if (spoken > 0) append("，")
-            append("轻震 $haptic 次")
-        }
-        if (quiet > 0) append("，另有 $quiet 次我们选择不打扰")
-        append("。")
-    }
-    YujianCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Insights, null, tint = palette.accent, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "本程解读",
-                style = MaterialTheme.typography.titleLarge,
-                color = palette.textPrimary,
-            )
-            Spacer(Modifier.weight(1f))
-            Pill(
-                text = if (trip.source == TripSource.DEMO || trip.source == TripSource.PREVIEW) "模拟" else "真实行程",
-                color = palette.textSecondary,
-                background = palette.surfaceElevated,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = summary,
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.textSecondary,
-        )
-        if (trip.events.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            val scenes = trip.events.mapNotNull { event -> event.scene.takeIf { it != com.yujian.core.domain.model.RoadScene.UNKNOWN } }
-            if (scenes.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    scenes.distinct().take(3).forEach { SceneChip(it) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EventRow(event: DrivingEvent, prompt: PromptRecord?, tripStart: Long, onClick: () -> Unit) {
+private fun EventRow(
+    event: DrivingEvent,
+    prompt: PromptRecord?,
+    tripStart: Long,
+    onClick: () -> Unit,
+) {
     val palette = LocalYujianPalette.current
     val color = eventColor(event.type)
     YujianCard(onClick = onClick, contentPadding = PaddingValues(16.dp)) {
@@ -591,7 +542,7 @@ private fun EventRow(event: DrivingEvent, prompt: PromptRecord?, tripStart: Long
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = metricLine(event),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = palette.textSecondary,
                 )
             }
@@ -853,6 +804,21 @@ private fun ExplanationBlock(
     }
 }
 
+/**
+ * Index of the first event row in the detail LazyColumn. Keep this in sync with
+ * the conditional items above `items(trip.events)`: route/replay card, optional
+ * missing-video banner, optional stats, optional scenes, optional narrative and
+ * the "事件卡" section heading.
+ */
+private fun eventListStartIndex(
+    publicReplay: Boolean,
+    hasScenes: Boolean,
+    showVideoWarning: Boolean,
+): Int = 2 +
+    (if (publicReplay) 0 else 1) +
+    (if (showVideoWarning && !publicReplay) 1 else 0) +
+    (if (hasScenes) 1 else 0)
+
 private fun shareTrip(context: android.content.Context, trip: AnalyzedTrip) {
     val first = trip.events.firstOrNull()?.explanation?.headline
     val text = buildString {
@@ -864,7 +830,6 @@ private fun shareTrip(context: android.content.Context, trip: AnalyzedTrip) {
         if (first != null) {
             append("最值得看的一次：").append(first).append("\n")
         }
-        append("只跟自己比，不排名。")
     }
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"

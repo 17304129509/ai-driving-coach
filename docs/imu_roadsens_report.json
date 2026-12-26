@@ -1,0 +1,69 @@
+{
+  "experiment": "RoadSens-4M brake false alarms on Bump/Pothole intervals",
+  "source": "RoadSens-4M combined CSV subset, obtained from the author's Kaggle mirror shaikhgolamrabbani/combined",
+  "official_doi": "10.6084/m9.figshare.30341143",
+  "official_license": "CC BY 4.0 (DataCite, checked 2026-12-18)",
+  "mirror_license_note": "Kaggle dataset metadata lists licence Unknown. The uploader is a co-author of RoadSens-4M; the official dataset is CC BY 4.0. This mirror is used for preliminary research only; the official version should be re-downloaded before any formal acceptance run.",
+  "completeness_note": "This mirror has 96 session CSVs plus a 99.csv summary. Files 3, 9, 37, 49, 75 and 87 are absent. The official paper describes 103 sessions and more rows; the mirror is a subset.",
+  "model": {
+    "dir": "tools\\imu\\out_zenodo",
+    "version": "imu-event-cnn-zenodo-v1",
+    "labels": [
+      "normal",
+      "harsh_brake",
+      "sharp_turn"
+    ],
+    "thresholds": {
+      "harsh_brake": 0.7,
+      "sharp_turn": 0.7
+    },
+    "source": "Zenodo Driving Events Dataset (CC BY 4.0, 10.5281/zenodo.6570972)"
+  },
+  "protocol": {
+    "model_inference_stride_samples": 25,
+    "model_window_samples": 100,
+    "sample_rate_hz": 50,
+    "threshold_brake": "(app defaults) enter -2.7, exit -1.0, min 0.45 s, debounce 4 s, speed >= 2 m/s",
+    "model_brake": "top class harsh_brake >= class threshold, speed >= 2 m/s, mode/app-branch debounce 4 s",
+    "parallel_additive_sim": "threshold brake events plus model events added by the app's additive EventDetector pattern, evaluated with the supplied model; not a claim about the shipping BYD asset",
+    "overlap_rule": "an event counts when its interval overlaps a Bump/Pothole annotation interval",
+    "speed": "GPS position proxy from prepare_roadsens4m.py, not app fused speed",
+    "limitations": [
+      "The offline evaluator consumes TFLite/Keras probability outputs directly; the app classifier had a duplicate-softmax bug (confidence ceiling about 0.58) that made every 0.7 threshold unreachable. That bug was fixed on 2026-12-19 and still needs a real-device regression.",
+      "This is an offline simulation of the app's detector branches, not an instrumented on-device measurement; it uses a GPS speed proxy and models only the brake branches.",
+      "The supplied model is the Zenodo phone 3-class candidate, not the shipping BYD v2 asset. The additive totals are not a measurement of the current APK's model path.",
+      "The combined CSV has no driver or original-trip IDs; only session-level provisional folds are possible. No model was trained on this mirror and it cannot replace the required driver/trip-grouped A7 training and acceptance set.",
+      "RoadSens-4M has no harsh-brake/sharp-turn labels; this is false-alarm pre-research, not brake recall.",
+      "Bump/Pothole are road-surface labels, not brake ground truth; a real brake during an anomaly cannot be distinguished here.",
+      "Session clips are short and centered on road anomalies and low-speed; threshold baseline is very small, so a 50% relative reduction target cannot be meaningfully evaluated.",
+      "The current app is additive, not a model-primary fallback; the separate model+fallback group still has to be implemented.",
+      "Speed gates use a GPS proxy because the combined CSV has no speed column.",
+      "Corner/lateral model outputs and threshold corner events are not part of this brake-focused table.",
+      "The Kaggle mirror's licence field is Unknown and it is a subset; formal A7 use should re-run on the official RoadSens-4M version."
+    ]
+  },
+  "totals": {
+    "sessions": 96,
+    "duration_seconds": 5735.71,
+    "bump_events": 199,
+    "pothole_events": 149,
+    "threshold_brake_total": 5,
+    "model_only_brake_total": 13,
+    "threshold_plus_model_additive_total": 8,
+    "threshold_brake_bump": 2,
+    "threshold_brake_pothole": 3,
+    "model_only_brake_bump": 5,
+    "model_only_brake_pothole": 1,
+    "threshold_plus_model_additive_bump": 2,
+    "threshold_plus_model_additive_pothole": 3,
+    "model_added_additive_total": 3,
+    "model_added_additive_bump": 0,
+    "model_added_additive_pothole": 0
+  },
+  "per_session_fields": {
+    "threshold_brake_total": "threshold brake events in the whole session",
+    "model_only_brake_total": "model brake events when the threshold path is absent",
+    "threshold_plus_model_additive_total": "threshold events + model events added by the app's additive pattern (simulation with the supplied model)",
+    "note": "per-session counts are available in the input manifest/arrays; this report intentionally stores totals only"
+  }
+}

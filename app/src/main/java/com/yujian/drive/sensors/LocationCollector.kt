@@ -16,6 +16,7 @@ import com.yujian.core.domain.model.LocationSample
 class LocationCollector(
     private val context: Context,
     private val onLocation: (LocationSample) -> Unit,
+    private val clock: SessionClock = SessionClock.start(),
 ) : LocationListener {
 
     private val locationManager = context.getSystemService(LocationManager::class.java)
@@ -70,7 +71,7 @@ class LocationCollector(
             PackageManager.PERMISSION_GRANTED
 
     private fun Location.toSample(): LocationSample = LocationSample(
-        timestampMillis = System.currentTimeMillis(),
+        timestampMillis = clock.wallMillisForElapsedNanos(elapsedRealtimeNanos),
         latitude = latitude,
         longitude = longitude,
         speedMps = if (hasSpeed()) speed.toDouble() else 0.0,

@@ -4,6 +4,7 @@ import com.yujian.core.data.db.FocusHabitDao
 import com.yujian.core.data.db.Mappers.toDomain
 import com.yujian.core.data.db.Mappers.toEntity
 import com.yujian.core.data.db.TripDao
+import com.yujian.core.domain.model.DriverProfile
 import com.yujian.core.domain.model.FocusHabit
 import com.yujian.core.domain.model.HabitConfig
 import com.yujian.core.domain.model.HabitPortfolio
@@ -23,13 +24,14 @@ class HabitRepository(
         windowDays: Int = config.windowDays,
         source: TripSource = TripSource.REAL,
         persistFocus: Boolean = true,
+        ownerId: String = DriverProfile.DEFAULT_ID,
     ): HabitPortfolio {
         require(source == TripSource.REAL || source == TripSource.DEMO)
         val since = nowMillis - windowDays.toLong() * 86_400_000L
-        val trips = tripDao.loadSourceSince(source.name, since)
+        val trips = tripDao.loadSourceSince(ownerId, source.name, since)
             .filter { it.trip.endedAt <= nowMillis }.map { it.toDomain() }
         val useSavedFocus = source == TripSource.REAL && persistFocus
-        val existingFocus = if (useSavedFocus) focusDao.current()?.toDomain() else null
+        val existingFocus = if (useSavedFocus) focusDao.current(ownerId)?.toDomain() else null
         val portfolio = HabitProfiler(config, zoneId).build(
             HabitBuildInput(
                 trips = trips,
@@ -38,11 +40,15 @@ class HabitRepository(
                 windowDays = windowDays,
             ),
         )
-        if (useSavedFocus) portfolio.focus?.let { focusDao.upsert(it.toEntity()) }
+        if (useSavedFocus) portfolio.focus?.let { focusDao.upsert(it.toEntity(ownerId)) }
         return portfolio
     }
 
-    suspend fun currentFocus(): FocusHabit? = focusDao.current()?.toDomain()
+    suspend fun currentFocus(ownerId: String = DriverProfile.DEFAULT_ID): FocusHabit? =
+        focusDao.current(ownerId)?.toDomain()
 
+    suspend fun clearFocus(ownerId: String) = focusDao.clear(ownerId)
+
+    /** Legacy global clear used by the existing "delete all data" action. */
     suspend fun clearFocus() = focusDao.clear()
 }
