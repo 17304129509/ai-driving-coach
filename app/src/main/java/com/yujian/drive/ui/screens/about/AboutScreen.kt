@@ -20,7 +20,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,10 +34,12 @@ import com.yujian.drive.BuildConfig
 import com.yujian.drive.ui.components.BrandMark
 import com.yujian.drive.ui.components.Pill
 import com.yujian.drive.ui.theme.LocalYujianPalette
+import com.yujian.drive.update.AppUpdateDialog
 
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
     val palette = LocalYujianPalette.current
+    var showUpdateDialog by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -83,7 +90,11 @@ fun AboutScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textTertiary,
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(6.dp))
+                TextButton(onClick = { showUpdateDialog = true }) {
+                    Text("检查更新", color = palette.accent)
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Pill("默认安静", color = palette.positive, background = palette.positiveSoft)
                     Pill("一次一个习惯", color = palette.accent, background = palette.accentSoft)
@@ -91,5 +102,9 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (showUpdateDialog) {
+        AppUpdateDialog(onDismiss = { showUpdateDialog = false })
     }
 }

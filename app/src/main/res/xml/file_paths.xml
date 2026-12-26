@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path
+        name="trip_videos"
+        path="videos/" />
+    <external-files-path
+        name="raw_captures"
+        path="capture/" />
+    <external-files-path
+        name="app_updates"
+        path="updates/" />
+    <cache-path
+        name="cache_updates"
+        path="updates/" />
+    <files-path
+        name="internal_files"
+        path="." />
+</paths>
