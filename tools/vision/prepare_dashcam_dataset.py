@@ -122,9 +122,9 @@ def parse_kitti_labels(kitti_dir: Path) -> dict[tuple[str, int], list[dict]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--yoloex-dataset", type=Path, default=Path(r"F:\20570\YoLoEx\train\datasets\road_8cls"))
+    parser.add_argument("--yoloex-dataset", type=Path, default=Path("./datasets/road_8cls"))
     parser.add_argument("--kitti-dir", type=Path, default=REPO_ROOT / "desktop" / "kitti-sample")
-    parser.add_argument("--out-dir", type=Path, default=Path(r"F:\20570\AI-Driving\local_work\dashcam_road8"))
+    parser.add_argument("--out-dir", type=Path, default=Path("./local_work/dashcam_road8"))
     parser.add_argument("--include-stanford-cars", action="store_true", default=True)
     parser.add_argument("--calib-count", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)

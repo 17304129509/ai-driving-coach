@@ -770,7 +770,7 @@ def stage_eval(work_dir: Path, tflite_path: Path, out_json: Path, tol_px: float 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", choices=["train", "tflite", "eval"], required=True)
-    parser.add_argument("--work-dir", type=Path, default=Path(r"F:\20570\AI-Driving\local_work\ufld_lane"))
+    parser.add_argument("--work-dir", type=Path, default=Path("./local_work/ufld_lane"))
     parser.add_argument("--epochs", type=int, default=22)
     parser.add_argument("--train-count", type=int, default=4000)
     parser.add_argument("--tflite", type=Path)
