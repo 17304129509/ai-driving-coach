@@ -391,6 +391,10 @@ open class ProfileViewModel(
         launchSetting { container.settingsRepository.setVideoEnabled(enabled) }
     }
 
+    fun setRawCaptureEnabled(enabled: Boolean) {
+        launchSetting { container.settingsRepository.setRawCaptureEnabled(enabled) }
+    }
+
     fun setEconomyMode(enabled: Boolean) {
         launchSetting { container.settingsRepository.setEconomyMode(enabled) }
     }
