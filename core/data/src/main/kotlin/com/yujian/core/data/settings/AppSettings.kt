@@ -30,6 +30,8 @@ data class AppSettings(
     val aiWeeklySummaryEnabled: Boolean = false,
     /** Self-hosted proxy base URL (e.g. https://your-proxy.example.com); API key never enters APK. */
     val aiProxyBaseUrl: String = "",
+    /** Preferred on-device vehicle detector backend: YOLO11N (default), YOLO26N, or EFFICIENTDET_LITE0. */
+    val vehicleBackend: String = "YOLO11N",
     val activeDriverId: String = DriverProfile.DEFAULT_ID,
     val reportPeriodDays: Int = 7,
 ) {

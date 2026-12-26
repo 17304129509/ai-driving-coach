@@ -46,6 +46,7 @@ import com.yujian.drive.sensors.ImuEventClassifier
 import com.yujian.drive.sensors.LocationCollector
 import com.yujian.drive.sensors.SensorCollector
 import com.yujian.drive.sensors.SessionClock
+import com.yujian.drive.vision.VehicleDetectorBackend
 import java.util.Locale
 import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +104,7 @@ class TripRecorderService : LifecycleService() {
     private var cameraPermissionGranted = false
     private var economyMode = false
     private var videoRequested = false
+    private var preferredVehicleBackend: VehicleDetectorBackend = VehicleDetectorBackend.YOLO11N
     private var lastCameraBindError: String? = null
     private var lastFrameElapsedMs: Long? = null
     private var analysisFps: Double? = null
@@ -151,7 +153,11 @@ class TripRecorderService : LifecycleService() {
             economyMode = intent.getBooleanExtra(EXTRA_ECONOMY, false),
             baiduEnabled = intent.getBooleanExtra(EXTRA_BAIDU, true),
             rawCaptureEnabled = intent.getBooleanExtra(EXTRA_RAW_CAPTURE, false),
+            vehicleBackend = intent.getStringExtra(EXTRA_VEHICLE_BACKEND) ?: "YOLO11N",
         )
+        preferredVehicleBackend = runCatching {
+            VehicleDetectorBackend.valueOf(settings.vehicleBackend)
+        }.getOrDefault(VehicleDetectorBackend.YOLO11N)
         if (!hasLocationPermission() && !hasCameraPermission()) {
             container.sessionStore.fail("没有定位或相机权限，无法开始记录。")
             stopSelf()
@@ -282,6 +288,8 @@ class TripRecorderService : LifecycleService() {
                     container.sessionStore.message.value = status
                 }
             },
+            preferredVehicleBackend = preferredVehicleBackend,
+            lowResourceProvider = { !economyMode },
             onFrameStats = { stats ->
                 val previous = lastFrameElapsedMs
                 if (previous != null) {
@@ -357,6 +365,7 @@ class TripRecorderService : LifecycleService() {
         }
         val lastFrameAge = lastFrameElapsedMs?.let { (nowElapsed - it).coerceAtLeast(0L) }
         val vehicleStatus = analyser?.vehicleStatus()
+        val auditorStatus = analyser?.auditorStatus()
         val laneStatus = analyser?.laneStatus()
         val resolution: CameraResolution = CaptureStatusResolver.resolveCamera(
             economyMode = economyMode,
@@ -406,6 +415,9 @@ class TripRecorderService : LifecycleService() {
             gpsReason = gpsReason,
             detectorModelVersion = vehicleStatus?.modelVersion,
             laneModelVersion = laneStatus?.modelVersion,
+            auditorModelVersion = auditorStatus?.modelVersion,
+            auditorState = auditorStatus?.state,
+            auditorLatencyMs = auditorStatus?.p50InferenceMs ?: auditorStatus?.lastInferenceMs,
             fallbackReason = vehicleStatus?.fallbackReason ?: laneStatus?.fallbackReason,
             inferenceLatencyMs = inferenceLatencyMs,
             refreshedAtElapsedRealtimeMs = nowElapsed,
@@ -669,6 +681,7 @@ class TripRecorderService : LifecycleService() {
         const val EXTRA_ECONOMY = "economy"
         const val EXTRA_BAIDU = "baidu"
         const val EXTRA_RAW_CAPTURE = "raw_capture"
+        const val EXTRA_VEHICLE_BACKEND = "vehicle_backend"
         const val EXTRA_OWNER_ID = "owner_id"
         const val EXTRA_TRIP_ID = "trip_id"
 

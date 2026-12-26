@@ -143,6 +143,7 @@ fun TripDetailScreen(
     LaunchedEffect(
         selectedEvent?.id,
         selectedEvent?.feedback?.verdict,
+        settings.activeDriverId,
         settings.aiMasterEnabled,
         settings.aiEventExplainEnabled,
         settings.aiProxyBaseUrl,
@@ -171,7 +172,7 @@ fun TripDetailScreen(
         aiResult = withContext(Dispatchers.IO) {
             container.aiCoachingService.explainEvent(
                 context = expContext,
-                driverKey = "local-driver",
+                driverKey = settings.activeDriverId.ifBlank { "local-driver" },
                 source = currentTrip.source,
                 correctionVersion = if (currentEvent.feedback != null) 1 else 0,
                 flags = flags,

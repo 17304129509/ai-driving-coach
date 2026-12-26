@@ -52,6 +52,7 @@ class CameraAnalyser(
     private val speedProvider: () -> Double,
     private val onStatus: (String?) -> Unit,
     preferredVehicleBackend: VehicleDetectorBackend = VehicleDetectorBackend.YOLO11N,
+    private val lowResourceProvider: () -> Boolean = { true },
     private val onFrameStats: (CameraFrameStats) -> Unit = {},
     private val clock: SessionClock = SessionClock.start(),
 ) {
@@ -85,6 +86,8 @@ class CameraAnalyser(
     private var lastStatus: String? = null
 
     fun vehicleStatus() = vehicleDetector.status.value
+
+    fun auditorStatus() = vehicleDetector.auditorStatus.value
 
     fun laneStatus() = laneDetector.status.value
 
@@ -236,7 +239,11 @@ class CameraAnalyser(
             val lane = laneDetector.detect(prepared, luma, timestamp)
             frameCounter++
             val detMeta = if (frameCounter % 2 == 0 || !vehicleDetector.available) {
-                vehicleDetector.detectWithMeta(bitmap, lumaImage = luma, lowResourceAvailable = true)
+                vehicleDetector.detectWithMeta(
+                    bitmap,
+                    lumaImage = luma,
+                    lowResourceAvailable = lowResourceProvider(),
+                )
             } else {
                 null
             }

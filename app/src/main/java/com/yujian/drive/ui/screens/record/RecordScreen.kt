@@ -1383,6 +1383,20 @@ private fun CaptureDiagnosticsDialog(
                     },
                 )
                 DiagnosticRow("检测模型", status.detectorModelVersion ?: "未提供")
+                DiagnosticRow(
+                    "慢快审计",
+                    when (status.auditorState) {
+                        com.yujian.core.domain.model.VisionModelState.READY -> buildString {
+                            append(status.auditorModelVersion ?: "dfine-nano")
+                            status.auditorLatencyMs?.let {
+                                append(String.format(Locale.US, "（%.0f ms，异步 1 Hz）", it))
+                            }
+                        }
+                        com.yujian.core.domain.model.VisionModelState.PREPARING -> "后台懒加载中"
+                        com.yujian.core.domain.model.VisionModelState.UNAVAILABLE -> "未就绪（仅快路检测）"
+                        else -> "待快路就绪后懒加载"
+                    },
+                )
                 DiagnosticRow("车道模型", status.laneModelVersion ?: "未提供")
                 DiagnosticRow(
                     "IMU 模型",
