@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yujian.core.domain.model.QuietMode
+import com.yujian.drive.camera.VideoRecordingProfile
 import com.yujian.drive.ui.components.Pill
 import com.yujian.drive.ui.theme.LocalYujianPalette
 
@@ -111,6 +112,61 @@ internal fun QuietModeSelector(
                         else -> palette.textSecondary
                     },
                     fontWeight = if (selectedMode) FontWeight.SemiBold else FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun VideoQualityProfileSelector(
+    selected: VideoRecordingProfile,
+    enabled: Boolean,
+    onSelect: (VideoRecordingProfile) -> Unit,
+) {
+    val palette = LocalYujianPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surfaceSunken)
+            .padding(4.dp)
+            .selectableGroup(),
+    ) {
+        VideoRecordingProfile.entries.forEach { profile ->
+            val isSelected = selected == profile
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (isSelected) palette.accent else Color.Transparent)
+                    .selectable(
+                        selected = isSelected,
+                        enabled = enabled,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(profile) },
+                    )
+                    .padding(vertical = 9.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = profile.labelZh,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = when {
+                        !enabled -> palette.textTertiary
+                        isSelected -> Color(0xFF201607)
+                        else -> palette.textSecondary
+                    },
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                )
+                Text(
+                    text = profile.shortSpec,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when {
+                        !enabled -> palette.textTertiary.copy(alpha = 0.7f)
+                        isSelected -> Color(0xFF201607).copy(alpha = 0.8f)
+                        else -> palette.textTertiary
+                    },
                 )
             }
         }

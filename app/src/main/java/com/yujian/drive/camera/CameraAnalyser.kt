@@ -11,8 +11,6 @@ import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.VideoRecordEvent
-import androidx.camera.video.Quality
-import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
@@ -52,6 +50,7 @@ class CameraAnalyser(
     private val speedProvider: () -> Double,
     private val onStatus: (String?) -> Unit,
     preferredVehicleBackend: VehicleDetectorBackend = VehicleDetectorBackend.YOLO11N,
+    private val videoProfile: VideoRecordingProfile = VideoRecordingProfile.BALANCED,
     private val lowResourceProvider: () -> Boolean = { true },
     private val onFrameStats: (CameraFrameStats) -> Unit = {},
     private val clock: SessionClock = SessionClock.start(),
@@ -133,7 +132,8 @@ class CameraAnalyser(
                 if (videoEnabled) {
                     runCatching {
                         val record = Recorder.Builder()
-                            .setQualitySelector(QualitySelector.from(Quality.HD))
+                            .setQualitySelector(videoProfile.qualitySelector())
+                            .setTargetVideoEncodingBitRate(videoProfile.targetBitrateBps)
                             .build()
                         val capture = VideoCapture.withOutput(record)
                         provider.bindToLifecycle(

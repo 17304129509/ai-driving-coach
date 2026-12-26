@@ -35,6 +35,8 @@ class TripCoordinator(
             putExtra(TripRecorderService.EXTRA_VOICE, settings.voiceEnabled)
             putExtra(TripRecorderService.EXTRA_HAPTICS, settings.hapticsEnabled)
             putExtra(TripRecorderService.EXTRA_VIDEO, settings.videoEnabled)
+            putExtra(TripRecorderService.EXTRA_VIDEO_PROFILE, settings.videoQualityProfile)
+            putExtra(TripRecorderService.EXTRA_AUTO_ARCHIVE, settings.autoArchiveVideo)
             putExtra(TripRecorderService.EXTRA_ECONOMY, settings.economyMode)
             putExtra(TripRecorderService.EXTRA_BAIDU, settings.baiduEnabled)
             putExtra(TripRecorderService.EXTRA_RAW_CAPTURE, settings.rawCaptureEnabled)

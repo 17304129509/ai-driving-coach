@@ -35,6 +35,7 @@ import com.yujian.drive.MainActivity
 import com.yujian.drive.R
 import com.yujian.drive.YujianApplication
 import com.yujian.drive.camera.CameraAnalyser
+import com.yujian.drive.camera.VideoRecordingProfile
 import com.yujian.drive.session.CameraAvailability
 import com.yujian.drive.session.CameraResolution
 import com.yujian.drive.session.CaptureStatus
@@ -104,6 +105,8 @@ class TripRecorderService : LifecycleService() {
     private var cameraPermissionGranted = false
     private var economyMode = false
     private var videoRequested = false
+    private var videoProfile: VideoRecordingProfile = VideoRecordingProfile.BALANCED
+    private var autoArchiveVideo = true
     private var preferredVehicleBackend: VehicleDetectorBackend = VehicleDetectorBackend.YOLO11N
     private var lastCameraBindError: String? = null
     private var lastFrameElapsedMs: Long? = null
@@ -150,6 +153,8 @@ class TripRecorderService : LifecycleService() {
             voiceEnabled = intent.getBooleanExtra(EXTRA_VOICE, true),
             hapticsEnabled = intent.getBooleanExtra(EXTRA_HAPTICS, true),
             videoEnabled = intent.getBooleanExtra(EXTRA_VIDEO, false),
+            videoQualityProfile = intent.getStringExtra(EXTRA_VIDEO_PROFILE) ?: VideoRecordingProfile.BALANCED.id,
+            autoArchiveVideo = intent.getBooleanExtra(EXTRA_AUTO_ARCHIVE, true),
             economyMode = intent.getBooleanExtra(EXTRA_ECONOMY, false),
             baiduEnabled = intent.getBooleanExtra(EXTRA_BAIDU, true),
             rawCaptureEnabled = intent.getBooleanExtra(EXTRA_RAW_CAPTURE, false),
@@ -170,6 +175,8 @@ class TripRecorderService : LifecycleService() {
         cameraPermissionGranted = hasCameraPermission()
         economyMode = settings.economyMode
         videoRequested = settings.videoEnabled
+        videoProfile = VideoRecordingProfile.fromId(settings.videoQualityProfile)
+        autoArchiveVideo = settings.autoArchiveVideo
         cameraRequested = cameraPermissionGranted && !settings.economyMode
         lastCameraBindError = null
         lastFrameElapsedMs = null
@@ -289,6 +296,7 @@ class TripRecorderService : LifecycleService() {
                 }
             },
             preferredVehicleBackend = preferredVehicleBackend,
+            videoProfile = videoProfile,
             lowResourceProvider = { !economyMode },
             onFrameStats = { stats ->
                 val previous = lastFrameElapsedMs
@@ -473,6 +481,9 @@ class TripRecorderService : LifecycleService() {
                 container.tripRepository.saveTrip(analysis.trip, analysis.prompts, recordingOwnerId)
                 true
             }.getOrDefault(false)
+            if (saved && analysis.trip.durationSeconds >= 5.0 && autoArchiveVideo && !videoPath.isNullOrBlank()) {
+                container.videoArchiveManager.enqueueArchive(analysis.trip)
+            }
             withContext(Dispatchers.Main) {
                 if (saved && analysis.trip.durationSeconds >= 5.0) {
                     container.sessionStore.finish(analysis.trip.id)
@@ -678,6 +689,8 @@ class TripRecorderService : LifecycleService() {
         const val EXTRA_VOICE = "voice"
         const val EXTRA_HAPTICS = "haptics"
         const val EXTRA_VIDEO = "video"
+        const val EXTRA_VIDEO_PROFILE = "video_profile"
+        const val EXTRA_AUTO_ARCHIVE = "auto_archive"
         const val EXTRA_ECONOMY = "economy"
         const val EXTRA_BAIDU = "baidu"
         const val EXTRA_RAW_CAPTURE = "raw_capture"

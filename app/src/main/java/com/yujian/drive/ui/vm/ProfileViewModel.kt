@@ -391,6 +391,14 @@ open class ProfileViewModel(
         launchSetting { container.settingsRepository.setVideoEnabled(enabled) }
     }
 
+    fun setVideoQualityProfile(profile: String) {
+        launchSetting { container.settingsRepository.setVideoQualityProfile(profile) }
+    }
+
+    fun setAutoArchiveVideo(enabled: Boolean) {
+        launchSetting { container.settingsRepository.setAutoArchiveVideo(enabled) }
+    }
+
     fun setRawCaptureEnabled(enabled: Boolean) {
         launchSetting { container.settingsRepository.setRawCaptureEnabled(enabled) }
     }

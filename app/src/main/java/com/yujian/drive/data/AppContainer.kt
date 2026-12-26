@@ -10,6 +10,7 @@ import com.yujian.core.data.settings.SettingsRepository
 import com.yujian.core.domain.explain.AiCoachingService
 import com.yujian.drive.ai.HttpAiProxyClient
 import com.yujian.drive.audio.VoiceCoach
+import com.yujian.drive.camera.VideoArchiveManager
 import com.yujian.drive.demo.DemoRunner
 import com.yujian.drive.demo.DemoSeeder
 import com.yujian.drive.feedback.Haptics
@@ -65,6 +66,10 @@ class AppContainer(private val context: Context) {
     val demoRunner: DemoRunner by lazy { DemoRunner(context, this) }
 
     val demoSeeder: DemoSeeder by lazy { DemoSeeder(this) }
+
+    val videoArchiveManager: VideoArchiveManager by lazy {
+        VideoArchiveManager(context, tripRepository)
+    }
 
     val tripCoordinator: TripCoordinator by lazy { TripCoordinator(context, this) }
 }
