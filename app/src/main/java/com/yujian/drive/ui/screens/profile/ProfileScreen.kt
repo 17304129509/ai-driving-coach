@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -93,6 +94,9 @@ import com.yujian.core.data.repository.DriverDeleteImpact
 import com.yujian.core.domain.model.DriverProfile
 import com.yujian.drive.BuildConfig
 import com.yujian.drive.data.AppContainer
+import com.yujian.drive.sensors.ImuCaptureExportHelper
+import com.yujian.drive.sensors.ImuCaptureSummary
+import com.yujian.drive.ui.screens.trip.TripVideoHelper
 import com.yujian.drive.session.SessionPhase
 import com.yujian.drive.ui.components.AiAuthorizationSection
 import com.yujian.drive.ui.components.AiCapabilitiesDetailContent
@@ -116,6 +120,7 @@ import com.yujian.drive.update.AppUpdateDialog
 import java.time.LocalDate
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -217,6 +222,64 @@ fun ProfileScreen(
         pendingExportOwner = profile.id
         pendingExportName = exportFileName(profile.nickname)
         exportLauncher.launch(pendingExportName)
+    }
+
+    var imuSummary by remember { mutableStateOf(ImuCaptureSummary(emptyList())) }
+    var pendingImuExportName by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(state.tripCount, settings.rawCaptureEnabled) {
+        imuSummary = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            ImuCaptureExportHelper.listAllCaptures(context)
+        }
+    }
+    val imuExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        val requestedName = pendingImuExportName.ifBlank { ImuCaptureExportHelper.suggestedAllExportFileName() }
+        pendingImuExportName = ""
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val summary = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ImuCaptureExportHelper.listAllCaptures(context)
+            }
+            imuSummary = summary
+            val files = summary.allFiles
+            if (files.isEmpty()) {
+                snackbar.showSnackbar("暂无可导出的 IMU 原始采样文件。")
+                return@launch
+            }
+            val direct = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ImuCaptureExportHelper.exportZipToUri(context, files, uri)
+            }
+            if (direct.isSuccess) {
+                snackbar.showSnackbar("已导出 ${summary.sessionCount} 段行程的 IMU 原始数据（含 CSV 与 meta.json）。")
+            } else {
+                runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+                val fallback = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ImuCaptureExportHelper.saveZipToDownloads(context, files, requestedName)
+                }
+                if (fallback != null) {
+                    snackbar.showSnackbar("系统文件选择器不可写，已改存到「下载/$fallback」。")
+                } else {
+                    snackbar.showSnackbar("IMU 导出失败：${direct.exceptionOrNull()?.message ?: "请检查存储权限"}")
+                }
+            }
+        }
+    }
+
+    fun beginImuExport() {
+        scope.launch {
+            val summary = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ImuCaptureExportHelper.listAllCaptures(context)
+            }
+            imuSummary = summary
+            if (summary.fileCount == 0) {
+                snackbar.showSnackbar("暂无已保存的 IMU 原始数据，请先开启下方「保存原始 IMU 采样」并完成一次真实行程。")
+                return@launch
+            }
+            val name = ImuCaptureExportHelper.suggestedAllExportFileName()
+            pendingImuExportName = name
+            imuExportLauncher.launch(name)
+        }
     }
 
     var showForm by rememberSaveable { mutableStateOf(openNewProfileForm) }
@@ -423,9 +486,20 @@ fun ProfileScreen(
                 YujianCard(contentPadding = PaddingValues(0.dp)) {
                     SettingActionRow(
                         icon = Icons.Rounded.FileDownload,
-                        title = "导出数据",
+                        title = "导出数据（JSON 摘要）",
                         enabled = active != null && !busy,
                         onClick = { active?.let(::beginExport) },
+                    )
+                    HorizontalDivider(color = palette.hairline)
+                    SettingActionRow(
+                        icon = Icons.Rounded.Sensors,
+                        title = if (imuSummary.sessionCount > 0) {
+                            "导出 IMU 原始数据（${imuSummary.sessionCount} 段 · ${TripVideoHelper.formatFileSize(imuSummary.totalBytes)}）"
+                        } else {
+                            "导出 IMU 原始数据（CSV + meta）"
+                        },
+                        enabled = !busy,
+                        onClick = ::beginImuExport,
                     )
                     if (active != null && !state.isLoading && state.loadError == null && state.demoCount > 0) {
                         HorizontalDivider(color = palette.hairline)
@@ -528,6 +602,13 @@ fun ProfileScreen(
                         title = "保存行车视频",
                         checked = settings.videoEnabled,
                         onCheckedChange = vm::setVideoEnabled,
+                    )
+                    HorizontalDivider(color = palette.hairline)
+                    SettingSwitchRow(
+                        icon = Icons.Rounded.Sensors,
+                        title = "保存原始 IMU 采样（50 Hz）",
+                        checked = settings.rawCaptureEnabled,
+                        onCheckedChange = vm::setRawCaptureEnabled,
                     )
                     HorizontalDivider(color = palette.hairline)
                     SettingSwitchRow(

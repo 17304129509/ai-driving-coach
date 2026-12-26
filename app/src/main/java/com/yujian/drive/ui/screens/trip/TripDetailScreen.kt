@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,6 +93,8 @@ import com.yujian.core.domain.model.FeedbackVerdict
 import com.yujian.core.domain.model.PromptRecord
 import com.yujian.core.domain.model.TripSource
 import com.yujian.drive.data.AppContainer
+import com.yujian.drive.sensors.ImuCaptureExportHelper
+import com.yujian.drive.sensors.ImuCaptureSessionFiles
 import com.yujian.drive.ui.components.AiCapabilitiesDetailContent
 import com.yujian.drive.ui.components.ConfidenceMeter
 import com.yujian.drive.ui.components.ErrorState
@@ -207,8 +210,10 @@ fun TripDetailScreen(
         !videoPath.isNullOrBlank() && videoFile == null
     }
     var videoMeta by remember(videoFile?.absolutePath) { mutableStateOf<TripVideoMeta?>(null) }
+    var imuCapture by remember(trip?.id) { mutableStateOf<ImuCaptureSessionFiles?>(null) }
     var showVideoPlayer by remember { mutableStateOf(false) }
     var exportingVideo by remember { mutableStateOf(false) }
+    var exportingImu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(videoFile?.absolutePath) {
@@ -217,6 +222,42 @@ fun TripDetailScreen(
             withContext(Dispatchers.IO) { TripVideoHelper.inspectVideo(target) }
         } else {
             null
+        }
+    }
+
+    LaunchedEffect(trip?.id) {
+        val id = trip?.id
+        imuCapture = if (!id.isNullOrBlank()) {
+            withContext(Dispatchers.IO) { ImuCaptureExportHelper.findCaptureForTrip(context, id) }
+        } else {
+            null
+        }
+    }
+
+    val saveImuZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { destinationUri ->
+        val capture = imuCapture ?: return@rememberLauncherForActivityResult
+        if (destinationUri == null) return@rememberLauncherForActivityResult
+        val fileName = ImuCaptureExportHelper.suggestedTripExportFileName(capture.tripId)
+        scope.launch {
+            exportingImu = true
+            val res = withContext(Dispatchers.IO) {
+                ImuCaptureExportHelper.exportZipToUri(context, capture.files, destinationUri)
+            }
+            exportingImu = false
+            if (res.isSuccess) {
+                snackbar.showSnackbar("IMU 原始数据已导出（含 CSV 与 meta.json）")
+            } else {
+                val fallback = withContext(Dispatchers.IO) {
+                    ImuCaptureExportHelper.saveZipToDownloads(context, capture.files, fileName)
+                }
+                if (fallback != null) {
+                    snackbar.showSnackbar("系统文件选择器不可写，已改存到「下载/$fallback」")
+                } else {
+                    snackbar.showSnackbar("IMU 导出失败：${res.exceptionOrNull()?.message ?: "请重试"}")
+                }
+            }
         }
     }
 
@@ -254,6 +295,7 @@ fun TripDetailScreen(
             publicReplay = publicReplay,
             hasScenes = loaded.sceneSegments.isNotEmpty(),
             showVideoSection = !publicReplay && (videoFile != null || videoMissing),
+            showImuSection = !publicReplay && imuCapture != null,
         )
         listState.animateScrollToItem(startIndex + eventIndex)
         locatedEventKey = target
@@ -402,6 +444,38 @@ fun TripDetailScreen(
                             text = "视频文件缺失，时间轴与文字记录仍可查看。",
                             icon = Icons.Rounded.Info,
                             color = palette.negative,
+                        )
+                    }
+
+                    val currentImuCapture = imuCapture
+                    if (!publicReplay && currentImuCapture != null) item {
+                        TripImuCaptureCard(
+                            capture = currentImuCapture,
+                            exporting = exportingImu,
+                            onExportZip = {
+                                if (!exportingImu) {
+                                    saveImuZipLauncher.launch(
+                                        ImuCaptureExportHelper.suggestedTripExportFileName(currentImuCapture.tripId),
+                                    )
+                                }
+                            },
+                            onShareZip = {
+                                if (exportingImu) return@TripImuCaptureCard
+                                scope.launch {
+                                    exportingImu = true
+                                    val res = withContext(Dispatchers.IO) {
+                                        ImuCaptureExportHelper.shareZip(
+                                            context = context,
+                                            files = currentImuCapture.files,
+                                            fileName = ImuCaptureExportHelper.suggestedTripExportFileName(currentImuCapture.tripId),
+                                        )
+                                    }
+                                    exportingImu = false
+                                    res.onFailure { err ->
+                                        snackbar.showSnackbar("无法分享 IMU 数据：${err.message ?: "未找到可用应用"}")
+                                    }
+                                }
+                            },
                         )
                     }
 
@@ -923,10 +997,72 @@ private fun eventListStartIndex(
     publicReplay: Boolean,
     hasScenes: Boolean,
     showVideoSection: Boolean,
+    showImuSection: Boolean = false,
 ): Int = 2 +
     (if (publicReplay) 0 else 1) +
     (if (showVideoSection && !publicReplay) 1 else 0) +
+    (if (showImuSection && !publicReplay) 1 else 0) +
     (if (hasScenes) 1 else 0)
+
+@Composable
+private fun TripImuCaptureCard(
+    capture: ImuCaptureSessionFiles,
+    exporting: Boolean,
+    onExportZip: () -> Unit,
+    onShareZip: () -> Unit,
+) {
+    val palette = LocalYujianPalette.current
+    val fileLabels = buildList {
+        if (capture.csvFile != null) add("CSV")
+        if (capture.metaFile != null) add("meta.json")
+    }.joinToString(" + ")
+    val sizeText = TripVideoHelper.formatFileSize(capture.totalBytes)
+
+    YujianCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Sensors, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                Text(
+                    text = "IMU 原始采样",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                text = "$fileLabels · $sizeText",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.textSecondary,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            VideoActionChip(
+                icon = Icons.Rounded.FileDownload,
+                label = if (exporting) "打包中…" else "导出 IMU（ZIP）",
+                highlighted = true,
+                enabled = !exporting,
+                onClick = onExportZip,
+                modifier = Modifier.weight(1.4f),
+            )
+            VideoActionChip(
+                icon = Icons.Rounded.Share,
+                label = "分享",
+                highlighted = false,
+                enabled = !exporting,
+                onClick = onShareZip,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
 
 @Composable
 internal fun TripVideoCard(
