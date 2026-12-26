@@ -45,6 +45,7 @@ class SettingsRepository(
         val aiEventExplain = booleanPreferencesKey("ai_event_explain_enabled")
         val aiWeeklySummary = booleanPreferencesKey("ai_weekly_summary_enabled")
         val aiProxyUrl = stringPreferencesKey("ai_proxy_base_url")
+        val vehicleBackend = stringPreferencesKey("vehicle_backend")
         val activeDriver = stringPreferencesKey("active_driver_id")
 
         // Per-driver preferences, prefixed with driver_<id>_.
@@ -117,6 +118,7 @@ class SettingsRepository(
             aiEventExplainEnabled = this[Keys.aiEventExplain] ?: false,
             aiWeeklySummaryEnabled = this[Keys.aiWeeklySummary] ?: false,
             aiProxyBaseUrl = this[Keys.aiProxyUrl].orEmpty(),
+            vehicleBackend = this[Keys.vehicleBackend] ?: "YOLO11N",
             activeDriverId = active,
             reportPeriodDays = reportPeriodDays,
         )
@@ -206,5 +208,10 @@ class SettingsRepository(
 
     suspend fun setAiProxyBaseUrl(url: String) {
         context.settingsDataStore.edit { it[Keys.aiProxyUrl] = url.trim() }
+    }
+
+    suspend fun setVehicleBackend(backend: String) {
+        val normalized = backend.trim().uppercase().ifBlank { "YOLO11N" }
+        context.settingsDataStore.edit { it[Keys.vehicleBackend] = normalized }
     }
 }

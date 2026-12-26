@@ -37,12 +37,18 @@ android {
     }
 
     signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
         if (!releaseStoreFile.isNullOrBlank() && rootProject.file(releaseStoreFile).exists()) {
             create("release") {
                 storeFile = rootProject.file(releaseStoreFile)
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }

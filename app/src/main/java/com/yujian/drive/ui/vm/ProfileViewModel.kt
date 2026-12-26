@@ -383,6 +383,10 @@ open class ProfileViewModel(
         launchSetting { container.settingsRepository.setAiProxyBaseUrl(url) }
     }
 
+    fun setVehicleBackend(backend: String) {
+        launchSetting { container.settingsRepository.setVehicleBackend(backend) }
+    }
+
     fun setVideoEnabled(enabled: Boolean) {
         launchSetting { container.settingsRepository.setVideoEnabled(enabled) }
     }

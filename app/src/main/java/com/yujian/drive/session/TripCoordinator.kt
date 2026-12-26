@@ -38,6 +38,7 @@ class TripCoordinator(
             putExtra(TripRecorderService.EXTRA_ECONOMY, settings.economyMode)
             putExtra(TripRecorderService.EXTRA_BAIDU, settings.baiduEnabled)
             putExtra(TripRecorderService.EXTRA_RAW_CAPTURE, settings.rawCaptureEnabled)
+            putExtra(TripRecorderService.EXTRA_VEHICLE_BACKEND, settings.vehicleBackend)
             putExtra(TripRecorderService.EXTRA_OWNER_ID, settings.activeDriverId)
         }
         return runCatching {

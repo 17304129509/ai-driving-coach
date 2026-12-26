@@ -552,6 +552,8 @@ fun ProfileScreen(
                     onEventExplainChange = vm::setAiEventExplainEnabled,
                     onWeeklySummaryChange = vm::setAiWeeklySummaryEnabled,
                     onOpenDetails = { showAiCapabilities = true },
+                    onProxyBaseUrlChange = vm::setAiProxyBaseUrl,
+                    onVehicleBackendChange = vm::setVehicleBackend,
                 )
             }
 
