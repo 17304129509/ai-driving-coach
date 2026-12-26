@@ -42,6 +42,7 @@ data class TripEntity(
     val notes: String?,
     @androidx.room.ColumnInfo(defaultValue = "0") val eligibleFollowMs: Long = 0,
     val createdAt: Long,
+    @androidx.room.ColumnInfo(defaultValue = "'driver-local'") val ownerId: String = com.yujian.core.domain.model.DriverProfile.DEFAULT_ID,
 )
 
 @Entity(
@@ -188,9 +189,14 @@ data class PromptEntity(
     val feedbackAt: Long?,
 )
 
-@Entity(tableName = "weekly_reports")
+@Entity(
+    tableName = "weekly_reports",
+    primaryKeys = ["ownerId", "weekStartEpochDay"],
+)
 data class WeeklyReportEntity(
-    @PrimaryKey val weekStartEpochDay: Long,
+    @androidx.room.ColumnInfo(defaultValue = "'driver-local'") val ownerId: String =
+        com.yujian.core.domain.model.DriverProfile.DEFAULT_ID,
+    val weekStartEpochDay: Long,
     val weekEndEpochDay: Long,
     val generatedAtMillis: Long,
     val focusHabit: String,
@@ -211,13 +217,24 @@ data class WeeklyReportEntity(
 
 @Entity(tableName = "focus_habit")
 data class FocusHabitEntity(
-    @PrimaryKey val id: Int = 1,
+    @PrimaryKey val ownerId: String,
     val type: String,
     val startedAtMillis: Long,
     val targetText: String,
     val practiceText: String,
     val baselineRatePer100Km: Double,
     val targetRatePer100Km: Double,
+)
+
+@Entity(tableName = "driver_profiles")
+data class DriverProfileEntity(
+    @PrimaryKey val id: String,
+    val nickname: String,
+    val drivingYears: Int?,
+    val vehicle: String?,
+    val routeAlias: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
 )
 
 data class TripWithDetails(
@@ -227,4 +244,10 @@ data class TripWithDetails(
     @Relation(parentColumn = "id", entityColumn = "tripId") val scenes: List<SceneSegmentEntity>,
     @Relation(parentColumn = "id", entityColumn = "tripId") val events: List<EventEntity>,
     @Relation(parentColumn = "id", entityColumn = "tripId") val prompts: List<PromptEntity>,
+)
+
+/** Lightweight list projection: the trip id and one event type per row. */
+data class TripEventType(
+    val tripId: String,
+    val type: String,
 )

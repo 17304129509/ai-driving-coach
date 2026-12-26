@@ -1,6 +1,7 @@
 package com.yujian.drive.demo
 
 import android.content.Context
+import com.yujian.core.domain.model.DriverProfile
 import com.yujian.core.domain.model.PromptChannel
 import com.yujian.core.domain.model.TripSource
 import com.yujian.core.domain.pipeline.LiveSessionSettings
@@ -21,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -44,10 +46,17 @@ class DemoRunner(
             return false
         }
         if (isRunning) return false
+        val ownerId = runCatching {
+            runBlocking { container.settingsRepository.currentActiveDriverId() }
+        }.getOrDefault(DriverProfile.DEFAULT_ID)
+        if (ownerId.isBlank()) {
+            store.message.value = "请先创建驾驶员档案"
+            return false
+        }
         store.beginDemo()
         job = scope.launch {
             try {
-                replay(scenarioId)
+                replay(scenarioId, ownerId)
             } catch (cancelled: CancellationException) {
                 // The user ended the demo early; still persist what we have.
                 throw cancelled
@@ -63,7 +72,7 @@ class DemoRunner(
         job = null
     }
 
-    private suspend fun replay(scenarioId: String) {
+    private suspend fun replay(scenarioId: String, ownerId: String) {
         val store = container.sessionStore
         val settings = container.settingsRepository.settings.first()
         val startWall = System.currentTimeMillis()
@@ -135,17 +144,17 @@ class DemoRunner(
 
             store.phase.value = SessionPhase.FINISHING
             val analysis = engine.finish(drive.recording.endedAtMillis)
-            container.tripRepository.saveTrip(analysis.trip, analysis.prompts)
+            container.tripRepository.saveTrip(analysis.trip, analysis.prompts, ownerId)
             finished = true
             store.finish(analysis.trip.id)
-            container.reportRepository.generate(System.currentTimeMillis())
+            container.reportRepository.generate(System.currentTimeMillis(), ownerId = ownerId)
         } finally {
             if (!finished) {
                 withContext(NonCancellable) {
                     runCatching {
                         val analysis = engine.finish(System.currentTimeMillis())
                         if (analysis.trip.durationSeconds > 5) {
-                            container.tripRepository.saveTrip(analysis.trip, analysis.prompts)
+                            container.tripRepository.saveTrip(analysis.trip, analysis.prompts, ownerId)
                             store.finish(analysis.trip.id)
                         } else {
                             store.finish(null)

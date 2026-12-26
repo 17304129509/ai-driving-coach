@@ -59,6 +59,7 @@ app/release/
 *.ap_
 *.dex
 *.class
+*.idsig
 lint-results*.html
 lint-results*.xml
 output-metadata.json
@@ -75,6 +76,14 @@ dist/
 # 群聊、会议记录等含真实姓名的材料，只保留在本地
 对话记录.txt
 
+# 本地数据库与导出备份（JSON 样例和 Room schema 不受影响）
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
 # 未压缩的原始素材（成品截图在 docs/screenshots）
 docs/screenshots/raw/
 
@@ -90,6 +99,16 @@ docs/screenshots/raw/
 
 # VS Code 本地历史
 .history/
+
+# VS Code Java 升级扩展生成的本地运行时
+.github/modernize/
+
+# 本地 AI 编程工具状态
+.claude/
+.cursor/
+.windsurf/
+.continue/
+.aider*
 
 *.swp
 *.swo
@@ -108,6 +127,7 @@ test-results/
 # 6. 日志 / 临时文件 / 备份
 # ------------------------------------------------------------------------------
 *.log
+*.log.*
 hs_err_pid*
 replay_pid*
 *.tmp
@@ -117,7 +137,12 @@ replay_pid*
 *.rej
 *.pid
 __pycache__/
+*.py[cod]
 .venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
 desktop/kitti-sample/
 
 # ------------------------------------------------------------------------------
@@ -129,9 +154,14 @@ desktop/kitti-sample/
 ._*
 Thumbs.db
 ehthumbs.db
+ehthumbs_vista.db
 desktop.ini
 $RECYCLE.BIN/
 *.lnk
+
+# Office / 编辑器临时锁文件
+~$*
+.~lock.*#
 
 # ------------------------------------------------------------------------------
 # 8. 兼容既有规则（历史遗留，保持原样避免误伤）

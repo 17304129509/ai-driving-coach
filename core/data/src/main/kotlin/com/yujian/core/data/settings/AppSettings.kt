@@ -1,6 +1,7 @@
 package com.yujian.core.data.settings
 
 import com.yujian.core.domain.explain.AiFeatureFlags
+import com.yujian.core.domain.model.DriverProfile
 import com.yujian.core.domain.model.QuietMode
 
 data class AppSettings(
@@ -29,6 +30,8 @@ data class AppSettings(
     val aiWeeklySummaryEnabled: Boolean = false,
     /** Self-hosted proxy base URL (e.g. https://your-proxy.example.com); API key never enters APK. */
     val aiProxyBaseUrl: String = "",
+    val activeDriverId: String = DriverProfile.DEFAULT_ID,
+    val reportPeriodDays: Int = 7,
 ) {
     fun toAiFeatureFlags(): AiFeatureFlags = AiFeatureFlags(
         masterEnabled = aiMasterEnabled,
