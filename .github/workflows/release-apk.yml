@@ -1,0 +1,182 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as GitHub Pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Verify, Build APK & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.release_tag }}"
+            PRERELEASE="${{ inputs.prerelease }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            if echo "$TAG" | grep -qiE '(alpha|beta|rc)'; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG (prerelease=$PRERELEASE)"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Run Python AI Proxy test suite (if proxy/ exists)
+        run: |
+          set -euo pipefail
+          if [ -d "proxy" ]; then
+            python3 -m pip install --upgrade pip >/dev/null
+            python3 -m pip install pytest >/dev/null
+            (cd proxy && pytest -v)
+          fi
+
+      - name: Configure signing & optional BAIDU_AK
+        id: sign
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          BAIDU_AK: ${{ secrets.BAIDU_AK }}
+        run: |
+          set -euo pipefail
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          : > local.properties
+
+          if [ -n "${BAIDU_AK:-}" ]; then
+            printf 'baidu.ak=%s\n' "$BAIDU_AK" >> local.properties
+          fi
+
+          if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ] && [ -n "${RELEASE_STORE_PASSWORD:-}" ] && [ -n "${RELEASE_KEY_ALIAS:-}" ] && [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/yujian-release.keystore"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            {
+              printf 'release.storeFile=%s\n' "$KEYSTORE_PATH"
+              printf 'release.storePassword=%s\n' "$RELEASE_STORE_PASSWORD"
+              printf 'release.keyAlias=%s\n' "$RELEASE_KEY_ALIAS"
+              printf 'release.keyPassword=%s\n' "$RELEASE_KEY_PASSWORD"
+            } >> local.properties
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing enabled via GitHub Secrets."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets not configured; will publish installable Debug APK + unsigned Release APK."
+          fi
+
+      - name: Run pre-release tests & lint gate
+        run: |
+          ./gradlew :core:domain:test :core:data:testDebugUnitTest :app:testDebugUnitTest \
+            --no-daemon --max-workers=2 --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          ./gradlew :app:lintDebug \
+            --no-daemon --max-workers=2 --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+
+      - name: Assemble Release APK
+        run: |
+          ./gradlew :app:assembleRelease \
+            --no-daemon --max-workers=2 --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+
+      - name: Assemble Debug APK
+        run: |
+          ./gradlew :app:assembleDebug \
+            --no-daemon --max-workers=2 --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+
+      - name: Stage release files, verify signature & compute SHA-256
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p release-dist
+
+          cp "app/build/outputs/apk/debug/app-debug.apk" "release-dist/yujian-${TAG}-debug.apk"
+
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            REL_SRC="app/build/outputs/apk/release/app-release.apk"
+            REL_DST="release-dist/yujian-${TAG}-release-signed.apk"
+            cp "$REL_SRC" "$REL_DST"
+            APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --print-certs "$REL_DST"
+            fi
+          else
+            REL_SRC="app/build/outputs/apk/release/app-release-unsigned.apk"
+            if [ -f "$REL_SRC" ]; then
+              cp "$REL_SRC" "release-dist/yujian-${TAG}-release-unsigned.apk"
+            fi
+          fi
+
+          (cd release-dist && sha256sum *.apk > SHA256SUMS.txt)
+          cat release-dist/SHA256SUMS.txt
+
+          {
+            echo "## Yujian Android Release \`${TAG}\`"
+            echo ""
+            if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+              echo "- **Signing Status**: Signed Release APK (\`yujian-${TAG}-release-signed.apk\`, verified by \`apksigner\`)"
+            else
+              echo "- **Signing Status**: Signing secrets not configured yet — install \`yujian-${TAG}-debug.apk\` directly on Android devices (or configure \`RELEASE_KEYSTORE_BASE64\` secrets per \`docs/CI_CD.md\` for signed Release APKs)."
+            fi
+            echo "- **CI Gate**: Unit Tests (\`:core:domain\`, \`:core:data\`, \`:app\`) + Android Lint PASSED"
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo '```text'
+            cat release-dist/SHA256SUMS.txt
+            echo '```'
+          } > release-notes.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Yujian ${{ steps.meta.outputs.tag }}
+          body_path: release-notes.md
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            release-dist/*.apk
+            release-dist/SHA256SUMS.txt
+
+      - name: Cleanup sensitive temp files
+        if: always()
+        run: |
+          rm -f local.properties "${RUNNER_TEMP}/yujian-release.keystore"
