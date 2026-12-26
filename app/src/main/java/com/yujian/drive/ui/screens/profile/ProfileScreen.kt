@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -111,6 +112,7 @@ import com.yujian.drive.ui.screens.settings.SettingSwitchRow
 import com.yujian.drive.ui.screens.settings.SubGroupLabel
 import com.yujian.drive.ui.theme.LocalYujianPalette
 import com.yujian.drive.ui.vm.ProfileViewModel
+import com.yujian.drive.update.AppUpdateDialog
 import java.time.LocalDate
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -224,6 +226,7 @@ fun ProfileScreen(
     var showDeleteAll by remember { mutableStateOf(false) }
     var showClearDemo by remember { mutableStateOf(false) }
     var showAiCapabilities by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     val aiSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun openForm(profile: DriverProfile?) {
@@ -571,6 +574,12 @@ fun ProfileScreen(
                         title = "关于",
                         onClick = onOpenAbout,
                     )
+                    HorizontalDivider(color = palette.hairline)
+                    SettingActionRow(
+                        icon = Icons.Rounded.SystemUpdate,
+                        title = "检查更新（v${BuildConfig.VERSION_NAME}）",
+                        onClick = { showUpdateDialog = true },
+                    )
                 }
             }
 
@@ -661,6 +670,10 @@ fun ProfileScreen(
                 TextButton(onClick = { showDeleteAll = false }) { Text("取消") }
             },
         )
+    }
+
+    if (showUpdateDialog) {
+        AppUpdateDialog(onDismiss = { showUpdateDialog = false })
     }
 
     if (showAiCapabilities) {
