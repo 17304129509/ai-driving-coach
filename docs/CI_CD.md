@@ -27,19 +27,22 @@
   - 手动触发（`Actions → Release APK → Run workflow`，填写 `release_tag`）
 - **流程**：先跑完所有单元测试与 Lint 门禁，再构建并发布 GitHub Release（附 APK 与 `SHA256SUMS.txt`）。
 
-### 配置正式签名 Secrets（可选）
+### 固定签名与覆盖更新机制（Secrets 配置）
 
-在 GitHub 仓库 `Settings → Secrets and variables → Actions` 中添加以下 Secrets 后，发布流水线会自动生成并经 `apksigner` 验签的正式 Release APK：
+为支持手机端**不卸载直接覆盖更新**（保留本地 Room 历史行程、习惯与驾驶员数据），流水线同时保证两点：
+1. **固定签名证书**：通过 GitHub Secrets 持久化 Release 与 Debug 签名证书，避免 GitHub Runner 每次生成随机临时证书导致签名冲突；
+2. **单调递增 `versionCode`**：`release-apk.yml` 按 SemVer 自动计算递增 `versionCode`（如 `v0.0.4` → `1400`、`v0.0.5` → `1500`、`v1.0.0` → `1001000`），`ci-android.yml` 按 `10 + run_number` 自动递增。
 
 | Secret 名称 | 说明 |
 |---|---|
-| `RELEASE_KEYSTORE_BASE64` | 签名 `.jks`/`.keystore` 文件的 Base64 编码（例如 `base64 -w 0 release.keystore`） |
-| `RELEASE_STORE_PASSWORD` | Keystore 密码 |
-| `RELEASE_KEY_ALIAS` | 签名 Key 别名 |
-| `RELEASE_KEY_PASSWORD` | Key 密码 |
+| `RELEASE_KEYSTORE_BASE64` | 固定正式 `.jks`/`.keystore` 的 Base64 编码（用于签发 `release-signed.apk`） |
+| `RELEASE_STORE_PASSWORD` | Release Keystore 密码 |
+| `RELEASE_KEY_ALIAS` | Release 签名 Key 别名 |
+| `RELEASE_KEY_PASSWORD` | Release 签名 Key 密码 |
+| `DEBUG_KEYSTORE_BASE64` | 固定 CI 调试 `.jks` 的 Base64 编码（恢复至 `~/.android/debug.keystore`，确保 CI Debug 包之间也可覆盖升级） |
 | `BAIDU_AK` | （可选）百度定位 SDK AK；未配置时自动以空值编译，不影响构建 |
 
-> 未配置上述签名 Secrets 时，发布流水线不会失败，会自动附带可直接安装的 `yujian-<tag>-debug.apk` 与未签名 `release-unsigned.apk`，并在 Release Notes 中明确标注签名状态。
+> **升级提示**：从 `v0.0.4` 起正式启用固定签名与递增 `versionCode`（推荐安装 `yujian-vX.Y.Z-release-signed.apk`）。若手机此前装过 `v0.0.1–v0.0.3`（临时随机证书签名），首次切换需卸载一次旧包；此后所有正式版之间均可直接覆盖更新（`release-signed` 覆盖 `release-signed`，`debug` 覆盖 `debug`）。
 
 ## 3. 团队下载最新 APK 的方式
 
