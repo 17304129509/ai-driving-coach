@@ -32,6 +32,10 @@ data class AppSettings(
     val aiProxyBaseUrl: String = "",
     /** Preferred on-device vehicle detector backend: YOLO11N (default), YOLO26N, or EFFICIENTDET_LITE0. */
     val vehicleBackend: String = "YOLO11N",
+    /** Recording video bitrate/resolution profile: COMPACT (480p 800kbps), BALANCED (720p 1.8Mbps), HIGH (720p 3.5Mbps). */
+    val videoQualityProfile: String = "BALANCED",
+    /** Automatically run background HEVC event-tiered archival after a trip with video finishes. */
+    val autoArchiveVideo: Boolean = true,
     val activeDriverId: String = DriverProfile.DEFAULT_ID,
     val reportPeriodDays: Int = 7,
 ) {

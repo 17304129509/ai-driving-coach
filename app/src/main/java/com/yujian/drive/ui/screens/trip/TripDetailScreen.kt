@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -45,8 +46,10 @@ import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
@@ -92,6 +95,9 @@ import com.yujian.core.domain.model.EventType
 import com.yujian.core.domain.model.FeedbackVerdict
 import com.yujian.core.domain.model.PromptRecord
 import com.yujian.core.domain.model.TripSource
+import com.yujian.drive.camera.EventVideoClip
+import com.yujian.drive.camera.VideoArchiveJobState
+import com.yujian.drive.camera.VideoArchiveManifest
 import com.yujian.drive.data.AppContainer
 import com.yujian.drive.sensors.ImuCaptureExportHelper
 import com.yujian.drive.sensors.ImuCaptureSessionFiles
@@ -210,8 +216,13 @@ fun TripDetailScreen(
         !videoPath.isNullOrBlank() && videoFile == null
     }
     var videoMeta by remember(videoFile?.absolutePath) { mutableStateOf<TripVideoMeta?>(null) }
+    val archiveJobs by container.videoArchiveManager.jobs.collectAsStateWithLifecycle()
+    val archiveJob = trip?.id?.let { archiveJobs[it] }
+    var archiveManifest by remember(trip?.id) { mutableStateOf<VideoArchiveManifest?>(null) }
+    var lastNotifiedArchiveJob by remember(trip?.id) { mutableStateOf<VideoArchiveJobState?>(null) }
     var imuCapture by remember(trip?.id) { mutableStateOf<ImuCaptureSessionFiles?>(null) }
-    var showVideoPlayer by remember { mutableStateOf(false) }
+    var playingVideo by remember { mutableStateOf<Pair<String, File>?>(null) }
+    var pendingSaveVideoFile by remember { mutableStateOf<File?>(null) }
     var exportingVideo by remember { mutableStateOf(false) }
     var exportingImu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -222,6 +233,37 @@ fun TripDetailScreen(
             withContext(Dispatchers.IO) { TripVideoHelper.inspectVideo(target) }
         } else {
             null
+        }
+    }
+
+    LaunchedEffect(trip?.id, archiveJob) {
+        val id = trip?.id ?: return@LaunchedEffect
+        archiveManifest = withContext(Dispatchers.IO) {
+            container.videoArchiveManager.loadManifest(id)
+        }
+        val job = archiveJob
+        if (job != null && job != lastNotifiedArchiveJob) {
+            when (job) {
+                is VideoArchiveJobState.Completed -> {
+                    lastNotifiedArchiveJob = job
+                    archiveManifest = job.manifest
+                    if (trip.videoPath != job.manifest.overviewVideoPath) {
+                        vm.load(tripId, force = true)
+                    }
+                    snackbar.showSnackbar(
+                        "已极密归档（省 ${job.manifest.savedPercent}%：${TripVideoHelper.formatFileSize(job.manifest.originalBytes)} → ${TripVideoHelper.formatFileSize(job.manifest.archivedBytes)}）",
+                    )
+                }
+                is VideoArchiveJobState.Failed -> {
+                    lastNotifiedArchiveJob = job
+                    snackbar.showSnackbar("极密压缩失败：${job.reason}")
+                }
+                is VideoArchiveJobState.Skipped -> {
+                    lastNotifiedArchiveJob = job
+                    snackbar.showSnackbar(job.reason)
+                }
+                is VideoArchiveJobState.Running -> Unit
+            }
         }
     }
 
@@ -264,8 +306,9 @@ fun TripDetailScreen(
     val saveVideoAsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4"),
     ) { destinationUri ->
-        val target = videoFile ?: return@rememberLauncherForActivityResult
-        if (destinationUri == null) return@rememberLauncherForActivityResult
+        val target = pendingSaveVideoFile ?: videoFile
+        pendingSaveVideoFile = null
+        if (target == null || destinationUri == null) return@rememberLauncherForActivityResult
         scope.launch {
             exportingVideo = true
             val copied = withContext(Dispatchers.IO) {
@@ -409,7 +452,12 @@ fun TripDetailScreen(
                             videoFile = videoFile,
                             meta = videoMeta,
                             exporting = exportingVideo,
-                            onPlay = { showVideoPlayer = true },
+                            archiveManifest = archiveManifest,
+                            archiveJob = archiveJob,
+                            onCompressNow = {
+                                container.videoArchiveManager.enqueueArchive(currentTrip)
+                            },
+                            onPlay = { playingVideo = "行车视频回放" to videoFile },
                             onExportGallery = {
                                 if (exportingVideo) return@TripVideoCard
                                 scope.launch {
@@ -421,20 +469,59 @@ fun TripDetailScreen(
                                     when (res) {
                                         is VideoExportResult.SavedToGallery ->
                                             snackbar.showSnackbar("已导出到相册：${res.relativePath}/${res.displayName}")
-                                        VideoExportResult.RequiresDocumentPicker ->
+                                        VideoExportResult.RequiresDocumentPicker -> {
+                                            pendingSaveVideoFile = videoFile
                                             saveVideoAsLauncher.launch(suggestedName)
+                                        }
                                         is VideoExportResult.Failed ->
                                             snackbar.showSnackbar("导出失败：${res.reason}")
                                     }
                                 }
                             },
                             onSaveAs = {
-                                if (!exportingVideo) saveVideoAsLauncher.launch(suggestedName)
+                                if (!exportingVideo) {
+                                    pendingSaveVideoFile = videoFile
+                                    saveVideoAsLauncher.launch(suggestedName)
+                                }
                             },
                             onShare = {
                                 TripVideoHelper.shareVideo(context, videoFile).onFailure { err ->
                                     scope.launch {
                                         snackbar.showSnackbar("无法分享视频：${err.message ?: "未找到可用应用"}")
+                                    }
+                                }
+                            },
+                            onPlayClip = { clip ->
+                                val clipFile = File(clip.videoPath)
+                                if (clipFile.exists() && clipFile.length() > 0L) {
+                                    playingVideo = "高清事件片段 · ${clip.label}" to clipFile
+                                } else {
+                                    scope.launch { snackbar.showSnackbar("事件高清片段文件不存在") }
+                                }
+                            },
+                            onExportClip = { clip ->
+                                val clipFile = File(clip.videoPath)
+                                if (!clipFile.exists() || clipFile.length() <= 0L) {
+                                    scope.launch { snackbar.showSnackbar("事件高清片段文件不存在") }
+                                    return@TripVideoCard
+                                }
+                                if (exportingVideo) return@TripVideoCard
+                                val clipName = "yujian-${clip.clipId}-${currentTrip.id}.mp4"
+                                scope.launch {
+                                    exportingVideo = true
+                                    val res = withContext(Dispatchers.IO) {
+                                        TripVideoHelper.exportToGallery(context, clipFile, clipName)
+                                    }
+                                    exportingVideo = false
+                                    when (res) {
+                                        is VideoExportResult.SavedToGallery ->
+                                            snackbar.showSnackbar("高清片段已导出到相册：${res.relativePath}/${res.displayName}")
+                                        VideoExportResult.RequiresDocumentPicker -> {
+                                            pendingSaveVideoFile = clipFile
+                                            saveVideoAsLauncher.launch(clipName)
+                                        }
+                                        is VideoExportResult.Failed ->
+                                            snackbar.showSnackbar("片段导出失败：${res.reason}")
                                     }
                                 }
                             },
@@ -564,17 +651,18 @@ fun TripDetailScreen(
         }
     }
 
-    if (showVideoPlayer && videoFile != null) {
+    playingVideo?.let { (playerTitle, targetFile) ->
         TripVideoPlayerDialog(
-            videoFile = videoFile,
+            title = playerTitle,
+            videoFile = targetFile,
             onOpenExternal = {
-                TripVideoHelper.openExternalPlayer(context, videoFile).onFailure { err ->
+                TripVideoHelper.openExternalPlayer(context, targetFile).onFailure { err ->
                     scope.launch {
                         snackbar.showSnackbar("未找到外部播放器：${err.message ?: "请先导出后查看"}")
                     }
                 }
             },
-            onDismiss = { showVideoPlayer = false },
+            onDismiss = { playingVideo = null },
         )
     }
 
@@ -1073,10 +1161,16 @@ internal fun TripVideoCard(
     onExportGallery: () -> Unit,
     onSaveAs: () -> Unit,
     onShare: () -> Unit,
+    archiveManifest: VideoArchiveManifest? = null,
+    archiveJob: VideoArchiveJobState? = null,
+    onCompressNow: (() -> Unit)? = null,
+    onPlayClip: ((EventVideoClip) -> Unit)? = null,
+    onExportClip: ((EventVideoClip) -> Unit)? = null,
 ) {
     val palette = LocalYujianPalette.current
     val sizeText = TripVideoHelper.formatFileSize(meta?.fileSizeBytes ?: videoFile.length())
     val durationText = meta?.durationMillis?.let { TripVideoHelper.formatDurationMs(it) }
+    val runningJob = archiveJob as? VideoArchiveJobState.Running
 
     YujianCard {
         Row(
@@ -1087,7 +1181,7 @@ internal fun TripVideoCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Videocam, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
                 Text(
-                    text = "行车视频",
+                    text = if (archiveManifest != null) "行车视频（HEVC 归档）" else "行车视频",
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary,
                     fontWeight = FontWeight.SemiBold,
@@ -1098,6 +1192,27 @@ internal fun TripVideoCard(
                 style = MaterialTheme.typography.labelMedium,
                 color = palette.textSecondary,
             )
+        }
+        if (archiveManifest != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Pill(
+                    text = "已省 ${archiveManifest.savedPercent}%",
+                    color = palette.positive,
+                    background = palette.positiveSoft,
+                )
+                Text(
+                    text = "原 ${TripVideoHelper.formatFileSize(archiveManifest.originalBytes)} → 现 ${TripVideoHelper.formatFileSize(archiveManifest.archivedBytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
         Box(
@@ -1174,6 +1289,113 @@ internal fun TripVideoCard(
                 modifier = Modifier.weight(0.95f),
             )
         }
+
+        if (runningJob != null) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = runningJob.stage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${(runningJob.progress * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { runningJob.progress.coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = palette.accent,
+                trackColor = palette.surfaceElevated,
+            )
+        } else if (archiveManifest == null && onCompressNow != null) {
+            Spacer(Modifier.height(10.dp))
+            VideoActionChip(
+                icon = Icons.Rounded.Archive,
+                label = "极密压缩（HEVC + 保留 ±8s 事件原画）",
+                highlighted = false,
+                enabled = !exporting,
+                onClick = onCompressNow,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (archiveManifest != null && archiveManifest.eventClips.isNotEmpty() && onPlayClip != null) {
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = palette.hairline)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "事件高清片段（±8s 720p 原画 · ${archiveManifest.eventClips.size} 段）",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.textSecondary,
+            )
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                archiveManifest.eventClips.forEach { clip ->
+                    val rangeText = "${TripVideoHelper.formatDurationMs(clip.startOffsetMs)}–${TripVideoHelper.formatDurationMs(clip.endOffsetMs)}"
+                    val clipSizeText = TripVideoHelper.formatFileSize(clip.sizeBytes)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceElevated)
+                            .clickable { onPlayClip(clip) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = "播放高清片段",
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = clip.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "$rangeText · $clipSizeText",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                            )
+                        }
+                        if (onExportClip != null) {
+                            IconButton(
+                                onClick = { onExportClip(clip) },
+                                enabled = !exporting,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.FileDownload,
+                                    contentDescription = "导出高清片段",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1212,6 +1434,7 @@ private fun VideoActionChip(
 
 @Composable
 private fun TripVideoPlayerDialog(
+    title: String,
     videoFile: File,
     onOpenExternal: () -> Unit,
     onDismiss: () -> Unit,
@@ -1237,10 +1460,13 @@ private fun TripVideoPlayerDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "行车视频回放",
+                    text = title,
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onOpenExternal) {

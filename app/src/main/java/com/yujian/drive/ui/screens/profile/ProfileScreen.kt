@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Delete
@@ -93,6 +94,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yujian.core.data.repository.DriverDeleteImpact
 import com.yujian.core.domain.model.DriverProfile
 import com.yujian.drive.BuildConfig
+import com.yujian.drive.camera.VideoRecordingProfile
 import com.yujian.drive.data.AppContainer
 import com.yujian.drive.sensors.ImuCaptureExportHelper
 import com.yujian.drive.sensors.ImuCaptureSummary
@@ -114,6 +116,7 @@ import com.yujian.drive.ui.screens.settings.QuietModeSelector
 import com.yujian.drive.ui.screens.settings.SettingActionRow
 import com.yujian.drive.ui.screens.settings.SettingSwitchRow
 import com.yujian.drive.ui.screens.settings.SubGroupLabel
+import com.yujian.drive.ui.screens.settings.VideoQualityProfileSelector
 import com.yujian.drive.ui.theme.LocalYujianPalette
 import com.yujian.drive.ui.vm.ProfileViewModel
 import com.yujian.drive.update.AppUpdateDialog
@@ -602,6 +605,28 @@ fun ProfileScreen(
                         title = "保存行车视频",
                         checked = settings.videoEnabled,
                         onCheckedChange = vm::setVideoEnabled,
+                    )
+                    HorizontalDivider(color = palette.hairline)
+                    Column(Modifier.padding(16.dp)) {
+                        Text(
+                            "录像画质与码率（控制体积）",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (settings.videoEnabled) palette.textPrimary else palette.textSecondary,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        VideoQualityProfileSelector(
+                            selected = VideoRecordingProfile.fromId(settings.videoQualityProfile),
+                            enabled = settings.videoEnabled,
+                            onSelect = { vm.setVideoQualityProfile(it.id) },
+                        )
+                    }
+                    HorizontalDivider(color = palette.hairline)
+                    SettingSwitchRow(
+                        icon = Icons.Rounded.Archive,
+                        title = "停车后自动极密归档（HEVC）",
+                        checked = settings.autoArchiveVideo,
+                        onCheckedChange = vm::setAutoArchiveVideo,
+                        enabled = settings.videoEnabled,
                     )
                     HorizontalDivider(color = palette.hairline)
                     SettingSwitchRow(

@@ -233,6 +233,9 @@ class TripRepository(
     suspend fun deleteTrip(tripId: String, ownerId: String? = null) =
         dao.deleteTrip(tripId, ownerId ?: DriverProfile.DEFAULT_ID)
 
+    suspend fun updateTripVideoPath(tripId: String, videoPath: String?) =
+        dao.updateTripVideoPath(tripId, videoPath)
+
     suspend fun deleteDemoTrips(ownerId: String = DriverProfile.DEFAULT_ID) = dao.deleteDemoTrips(ownerId)
 
     suspend fun deleteAll() = dao.deleteAllTrips()

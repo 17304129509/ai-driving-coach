@@ -50,6 +50,9 @@ interface TripDao {
     @Query("DELETE FROM prompts WHERE tripId = :tripId")
     suspend fun deletePrompts(tripId: String)
 
+    @Query("UPDATE trips SET videoPath = :videoPath WHERE id = :tripId")
+    suspend fun updateTripVideoPath(tripId: String, videoPath: String?)
+
     @Transaction
     suspend fun insertFull(
         trip: TripEntity,

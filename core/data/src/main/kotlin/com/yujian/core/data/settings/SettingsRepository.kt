@@ -46,6 +46,8 @@ class SettingsRepository(
         val aiWeeklySummary = booleanPreferencesKey("ai_weekly_summary_enabled")
         val aiProxyUrl = stringPreferencesKey("ai_proxy_base_url")
         val vehicleBackend = stringPreferencesKey("vehicle_backend")
+        val videoQualityProfile = stringPreferencesKey("video_quality_profile")
+        val autoArchiveVideo = booleanPreferencesKey("auto_archive_video")
         val activeDriver = stringPreferencesKey("active_driver_id")
 
         // Per-driver preferences, prefixed with driver_<id>_.
@@ -119,6 +121,8 @@ class SettingsRepository(
             aiWeeklySummaryEnabled = this[Keys.aiWeeklySummary] ?: false,
             aiProxyBaseUrl = this[Keys.aiProxyUrl].orEmpty(),
             vehicleBackend = this[Keys.vehicleBackend] ?: "YOLO11N",
+            videoQualityProfile = this[Keys.videoQualityProfile] ?: "BALANCED",
+            autoArchiveVideo = this[Keys.autoArchiveVideo] ?: true,
             activeDriverId = active,
             reportPeriodDays = reportPeriodDays,
         )
@@ -213,5 +217,14 @@ class SettingsRepository(
     suspend fun setVehicleBackend(backend: String) {
         val normalized = backend.trim().uppercase().ifBlank { "YOLO11N" }
         context.settingsDataStore.edit { it[Keys.vehicleBackend] = normalized }
+    }
+
+    suspend fun setVideoQualityProfile(profile: String) {
+        val normalized = profile.trim().uppercase().ifBlank { "BALANCED" }
+        context.settingsDataStore.edit { it[Keys.videoQualityProfile] = normalized }
+    }
+
+    suspend fun setAutoArchiveVideo(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.autoArchiveVideo] = enabled }
     }
 }
