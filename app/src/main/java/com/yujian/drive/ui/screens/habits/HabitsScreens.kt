@@ -1,5 +1,8 @@
 package com.yujian.drive.ui.screens.habits
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.runtime.LaunchedEffect
 import com.yujian.core.domain.model.TripSource
 import com.yujian.drive.ui.components.ReplayStats
@@ -37,7 +40,6 @@ import androidx.compose.material.icons.rounded.TrendingDown
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.TurnRight
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,8 +51,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -61,6 +65,9 @@ import com.yujian.core.domain.model.TrendSummary
 import com.yujian.drive.data.AppContainer
 import com.yujian.drive.ui.components.ConfidenceMeter
 import com.yujian.drive.ui.components.EmptyState
+import com.yujian.drive.ui.components.ErrorState
+import com.yujian.drive.ui.components.LoadingState
+import com.yujian.drive.ui.components.PermissionState
 import com.yujian.drive.ui.components.Pill
 import com.yujian.drive.ui.components.ProgressRing
 import com.yujian.drive.ui.components.SectionTitle
@@ -88,10 +95,19 @@ fun HabitsScreen(
     val vm: HabitsViewModel = viewModel(factory = HabitsViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
     val palette = LocalYujianPalette.current
+    val context = LocalContext.current
     val portfolio = state.portfolio
-    val focus = portfolio.focus
-    val focusHabit = focus?.let { portfolio.habit(it.type) }
     val replay = state.replay
+    val source = state.source ?: TripSource.REAL
+    val hasEnoughTrips = state.validProgressCount >= 3
+    val missingHabits = if (hasEnoughTrips) {
+        HabitType.entries.filter { type -> type in state.missingHabitTypes }
+    } else {
+        emptyList()
+    }
+    val knownHabits = portfolio.habits.filter { it.type !in missingHabits }
+    val focus = portfolio.focus?.takeIf { it.type !in missingHabits }
+    val focusHabit = focus?.let { portfolio.habit(it.type) }
     LaunchedEffect(Unit) { vm.refresh() }
 
     LazyColumn(
@@ -107,79 +123,157 @@ fun HabitsScreen(
                 text = "习惯画像",
                 style = MaterialTheme.typography.displaySmall,
                 color = palette.textPrimary,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "不是给你打分，而是找出重复出现的触发场景，一次只改一个。",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textSecondary,
+                modifier = Modifier.semantics { heading() },
             )
         }
 
-        item { StatsSources(state.source ?: TripSource.REAL, vm::refresh) }
+        item { StatsSources(source, vm::refresh) }
 
-        if (replay != null) {
-            item { ReplayStats(replay) }
-        } else if (state.isLoading && portfolio.habits.isEmpty()) {
-            item {
-                Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = palette.accent)
-                }
-            }
-        } else if (portfolio.habits.isEmpty()) {
-            item {
+        when {
+            !state.hasDriver -> item {
                 EmptyState(
-                    title = "还没有足够的行程",
-                    body = "至少跑完几次，才能区分「一次意外」和「一个习惯」。",
+                    title = "还没有驾驶员档案",
                     icon = Icons.Rounded.Insights,
                 )
             }
-        } else {
-            if (focus != null && focusHabit != null) {
-                item {
-                    FocusHabitHero(
-                        habit = focusHabit,
-                        targetText = focus.targetText,
-                        practiceText = focus.practiceText,
-                    )
-                }
+
+            state.isLoading -> item {
+                LoadingState(text = "正在读取习惯画像…")
             }
 
-            item {
-                SectionTitle(
-                    title = "所有习惯",
-                    subtitle = "主攻习惯之外，其余只记录、不打扰。",
+            state.error != null -> item {
+                ErrorState(
+                    title = "习惯画像读取失败",
+                    detail = state.error ?: "请稍后重试。",
+                    onRetry = { vm.retry() },
                 )
             }
 
-            items(portfolio.habits, key = { it.type.name }) { habit ->
-                HabitRow(
-                    habit = habit,
-                    isFocus = habit.type == focus?.type,
-                    onClick = { onOpenHabit(habit.type, state.source ?: TripSource.REAL) },
-                )
+            replay != null -> item {
+                ReplayStats(replay)
             }
 
-            item {
-                YujianCard {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Icon(Icons.Rounded.Tune, null, tint = palette.accent, modifier = Modifier.size(19.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column {
+            else -> {
+                if (!hasEnoughTrips) {
+                    item {
+                        YujianCard(contentPadding = PaddingValues(16.dp)) {
                             Text(
-                                "为什么一次只改一个",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "有效行程 ${state.validProgressCount}/3",
+                                style = MaterialTheme.typography.titleMedium,
                                 color = palette.textPrimary,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "同时给出十个指标，用户通常一个都不改。我们把提醒额度集中在一个能证明的习惯上，四周一个周期，用周报验证。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textSecondary,
+                                modifier = Modifier.semantics { heading() },
                             )
                         }
                     }
                 }
+
+                if (state.missingCamera) {
+                    item {
+                        PermissionState(
+                            title = "本次未采集前车画面",
+                            actionLabel = "设备检查",
+                            onAction = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", context.packageName, null),
+                                        ),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+
+                if (knownHabits.isEmpty()) {
+                    if (!hasEnoughTrips) {
+                        item {
+                            EmptyState(
+                                title = "完成 3 次行程后生成习惯分布",
+                                icon = Icons.Rounded.Insights,
+                            )
+                        }
+                    } else {
+                        item {
+                            YujianCard {
+                                Text(
+                                    text = "已有 ${state.validProgressCount} 次有效行程，暂无可判断的样本。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textPrimary,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    if (focus != null && focusHabit != null) {
+                        item {
+                            FocusHabitHero(
+                                habit = focusHabit,
+                                targetText = focus.targetText,
+                                practiceText = focus.practiceText,
+                            )
+                        }
+                    }
+
+                    item {
+                        SectionTitle(title = "所有习惯")
+                    }
+
+                    items(knownHabits, key = { it.type.name }) { habit ->
+                        HabitRow(
+                            habit = habit,
+                            isFocus = habit.type == focus?.type,
+                            onClick = { onOpenHabit(habit.type, source) },
+                        )
+                    }
+
+                }
+
+                if (hasEnoughTrips && missingHabits.isNotEmpty()) {
+                    item { MissingHabitsSection(missingHabits) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MissingHabitsSection(types: List<HabitType>) {
+    val palette = LocalYujianPalette.current
+    YujianCard {
+        Text(
+            text = "无法判断的类型",
+            style = MaterialTheme.typography.titleMedium,
+            color = palette.textPrimary,
+            modifier = Modifier.semantics { heading() },
+        )
+        Spacer(Modifier.height(8.dp))
+        types.forEach { type ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    habitIcon(type),
+                    null,
+                    tint = palette.textTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = type.labelZh,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "无法判断",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textSecondary,
+                )
             }
         }
     }
@@ -221,11 +315,7 @@ private fun FocusHabitHero(
                     habit.title,
                     style = MaterialTheme.typography.headlineSmall,
                     color = palette.textPrimary,
-                )
-                Text(
-                    habit.oneLiner,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
+                    modifier = Modifier.semantics { heading() },
                 )
             }
             ProgressRing(
@@ -257,19 +347,11 @@ private fun FocusHabitHero(
         ) {
             Icon(Icons.Rounded.Tune, null, tint = palette.positive, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(8.dp))
-            Column {
-                Text(
-                    "本周练习",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.positive,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    practiceText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
-            }
+            Text(
+                practiceText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary,
+            )
         }
     }
 }
@@ -306,14 +388,6 @@ private fun HabitRow(habit: HabitProfile, isFocus: Boolean, onClick: () -> Unit)
                         )
                     }
                 }
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    habit.oneLiner,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
@@ -411,7 +485,6 @@ fun HabitDetailScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val palette = LocalYujianPalette.current
     val habit = state.portfolio.habit(type)
-    val focusType = state.portfolio.focus?.type
     LaunchedEffect(source) { vm.refresh(source) }
 
     Column(Modifier.fillMaxSize().background(palette.background)) {
@@ -426,18 +499,44 @@ fun HabitDetailScreen(
                 Icon(Icons.Rounded.ArrowBack, "返回", tint = palette.textPrimary)
             }
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text("习惯卡", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                 Text(
-                    type.labelZh,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary,
+                    text = "习惯卡",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.textPrimary,
+                    modifier = Modifier.semantics { heading() },
                 )
             }
         }
 
+        if (state.isLoading) {
+            LoadingState(Modifier.fillMaxSize(), text = "正在读取习惯卡…")
+            return@Column
+        }
+        if (state.error != null) {
+            Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.TopCenter) {
+                ErrorState(
+                    title = "习惯卡读取失败",
+                    detail = state.error ?: "请稍后重试。",
+                    onRetry = { vm.retry() },
+                )
+            }
+            return@Column
+        }
+        if (!state.hasDriver) {
+            Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                EmptyState(
+                    title = "还没有驾驶员档案",
+                    icon = Icons.Rounded.Insights,
+                )
+            }
+            return@Column
+        }
         if (habit == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = palette.accent)
+            Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                EmptyState(
+                    title = "${type.labelZh} · 无法判断",
+                    icon = habitIcon(type),
+                )
             }
             return@Column
         }
@@ -467,11 +566,7 @@ fun HabitDetailScreen(
                             habit.title,
                             style = MaterialTheme.typography.headlineMedium,
                             color = palette.textPrimary,
-                        )
-                        Text(
-                            if (habit.type == focusType) "本周主攻 · 会打扰，也会复盘" else "当前只记录 · 不打扰",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (habit.type == focusType) palette.accent else palette.textSecondary,
+                            modifier = Modifier.semantics { heading() },
                         )
                     }
                     ProgressRing(
@@ -487,12 +582,6 @@ fun HabitDetailScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    habit.oneLiner,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary,
-                )
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                     DetailStat("每百公里", "${formatRate(habit.ratePer100Km)} 次")
@@ -504,21 +593,15 @@ fun HabitDetailScreen(
                         TrendDirection.UNKNOWN -> "待观察"
                     })
                 }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    habit.trend.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
             }
 
             YujianCard {
-                SectionTitle("触发场景", subtitle = "画像不是标签，是找出重复出现的上下文。")
+                SectionTitle("触发场景")
                 Spacer(Modifier.height(14.dp))
                 if (habit.triggers.isEmpty()) {
                     Text(
-                        "还没有足够的事件来定位触发场景。",
-                        style = MaterialTheme.typography.bodySmall,
+                        "暂无触发场景",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.textSecondary,
                     )
                 } else {
@@ -547,21 +630,10 @@ fun HabitDetailScreen(
                         }
                     }
                 }
-                if (habit.baselineValue != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        habit.baselineLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textTertiary,
-                    )
-                }
             }
 
             YujianCard {
-                SectionTitle(
-                    "一张习惯卡",
-                    subtitle = "把「别这样」翻译成一个可以练的动作。",
-                )
+                SectionTitle("一张习惯卡")
                 Spacer(Modifier.height(16.dp))
                 HabitCardBlock("触发", habit.card.trigger, color)
                 HabitCardBlock("旧 routine", habit.card.oldRoutine, color)
@@ -579,29 +651,9 @@ fun HabitDetailScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         habit.card.practice,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.textSecondary,
                     )
-                }
-            }
-
-            YujianCard {
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Rounded.Insights, null, tint = palette.accent, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            "这个判断有多可靠",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = palette.textPrimary,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "强度 ${habit.strength.roundToInt()} 表示这个模式有多稳固；置信度 ${formatPercent(habit.confidence)} 表示我们有多少数据。两者分开，避免一次坏行程就被当成习惯。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
-                        )
-                    }
                 }
             }
         }

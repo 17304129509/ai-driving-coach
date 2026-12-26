@@ -27,14 +27,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TrendingDown
 import androidx.compose.material.icons.rounded.TrendingUp
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +45,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,25 +57,37 @@ import com.yujian.core.domain.model.ReportWin
 import com.yujian.core.domain.model.TrendDirection
 import com.yujian.core.domain.model.WeeklyReport
 import com.yujian.drive.data.AppContainer
-import com.yujian.drive.ui.components.ConfidenceMeter
+import com.yujian.drive.ui.components.EmptyState
+import com.yujian.drive.ui.components.ErrorState
+import com.yujian.drive.ui.components.GhostActionButton
+import com.yujian.drive.ui.components.LoadingState
 import com.yujian.drive.ui.components.MiniBars
-import com.yujian.drive.ui.components.Pill
 import com.yujian.drive.ui.components.SectionTitle
 import com.yujian.drive.ui.components.YujianCard
 import com.yujian.drive.ui.formatDateWithWeekday
-import com.yujian.drive.ui.formatPercent
-import com.yujian.drive.ui.formatRate
 import com.yujian.drive.ui.theme.LocalYujianPalette
+import com.yujian.drive.ui.vm.ReportEventLink
+import com.yujian.drive.ui.vm.ReportUiState
 import com.yujian.drive.ui.vm.ReportViewModel
 import kotlin.math.roundToInt
 
 @Composable
-fun ReportScreen(container: AppContainer) {
+fun ReportScreen(
+    container: AppContainer,
+    onOpenTripEvent: (String, String) -> Unit,
+) {
     val vm: ReportViewModel = viewModel(factory = ReportViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
     val palette = LocalYujianPalette.current
     val context = LocalContext.current
+    val source = state.source ?: TripSource.REAL
+    val report = state.report
     val replay = state.replay
+    val canShare = report != null &&
+        state.hasTrips &&
+        state.validObservation &&
+        state.source != TripSource.PUBLIC_REPLAY &&
+        state.error == null
     LaunchedEffect(Unit) { vm.refresh() }
 
     LazyColumn(
@@ -88,51 +100,71 @@ fun ReportScreen(container: AppContainer) {
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "周报",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = palette.textPrimary,
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        text = "只跟自己比。一个习惯，一次成功，下周一个动作。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
-                }
+                Text(
+                    text = "周报",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = palette.textPrimary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
+                )
                 IconButton(
-                    onClick = { state.report?.let { shareReport(context, it) } },
-                    enabled = state.report != null,
+                    onClick = { report?.let { shareReport(context, it) } },
+                    enabled = canShare,
                 ) {
                     Icon(
                         Icons.Rounded.Share,
                         "分享周报",
-                        tint = if (state.report != null) palette.textSecondary else palette.textTertiary,
+                        tint = if (canShare) palette.textSecondary else palette.textTertiary,
                     )
                 }
             }
         }
 
-        item { StatsSources(state.source ?: TripSource.REAL, vm::refresh) }
+        item { StatsSources(source, vm::refresh) }
 
-        if (replay != null) {
-            item { ReplayStats(replay) }
-        } else if (state.isLoading && state.report == null) {
-            item {
-                Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = palette.accent)
+        when {
+            !state.hasDriver -> item {
+                YujianCard {
+                    Text(
+                        text = "还没有驾驶员档案",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.textSecondary,
+                    )
                 }
             }
-        } else {
-            val report = state.report
-            if (report == null) {
-                item {
-                    YujianCard {
-                        Text(state.error ?: "还没有周报。先完成一段行程，我们会从第一周开始记录。", color = palette.textSecondary)
-                    }
+
+            state.isLoading -> item {
+                LoadingState(text = "正在读取本周行程…")
+            }
+
+            state.error != null -> item {
+                ErrorState(
+                    title = "周报读取失败",
+                    detail = state.error ?: "请稍后重试。",
+                    onRetry = { vm.retry() },
+                )
+            }
+
+            !state.hasTrips -> item {
+                EmptyState(
+                    title = "本期暂无数据",
+                    icon = Icons.Rounded.Insights,
+                )
+            }
+
+            !state.validObservation && source != TripSource.PUBLIC_REPLAY -> item {
+                MissingObservationCard(state = state, onRetry = { vm.retry() })
+            }
+
+            replay != null -> {
+                item { ReplayStats(replay) }
+                if (state.eventLinks.isNotEmpty()) {
+                    item { EventLinksCard(links = state.eventLinks, onOpenTripEvent = onOpenTripEvent) }
                 }
-            } else {
+            }
+
+            report != null -> {
                 item {
                     ReportHero(report)
                 }
@@ -144,6 +176,14 @@ fun ReportScreen(container: AppContainer) {
                             selectedWeek = report.weekStartEpochDay,
                             onSelect = { vm.select(it) },
                         )
+                    }
+                }
+
+                if (state.eventLinks.isNotEmpty() &&
+                    report.weekStartEpochDay == state.currentWeekStartEpochDay
+                ) {
+                    item {
+                        EventLinksCard(links = state.eventLinks, onOpenTripEvent = onOpenTripEvent)
                     }
                 }
 
@@ -172,48 +212,9 @@ fun ReportScreen(container: AppContainer) {
                     NextPlanCard(report)
                 }
 
-                item {
-                    YujianCard {
-                        Row(verticalAlignment = Alignment.Top) {
-                            Icon(
-                                Icons.Rounded.Insights,
-                                null,
-                                tint = palette.accent,
-                                modifier = Modifier.size(19.dp),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    "这份周报怎么来的",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = palette.textPrimary,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "本周 ${report.tripCount} 次行程、${formatRate(report.totalDistanceKm)} 公里。" +
-                                        "置信度 ${formatPercent(report.confidence)}。我们不做排名，也不把一次坏行程当成失败。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.textSecondary,
-                                )
-                            }
-                        }
-                        if (report.isBaseline) {
-                            Spacer(Modifier.height(10.dp))
-                            Pill(
-                                text = "本周是基线周",
-                                color = palette.positive,
-                                background = palette.positiveSoft,
-                            )
-                        }
-                    }
-                }
-
                 if (state.history.size > 1) {
                     item {
-                        SectionTitle(
-                            title = "往期",
-                            subtitle = "点一周，回看那周的一个习惯。",
-                        )
+                        SectionTitle(title = "往期")
                     }
                     items(state.history.filter { it.weekStartEpochDay != report.weekStartEpochDay }) { past ->
                         HistoryRow(
@@ -222,6 +223,103 @@ fun ReportScreen(container: AppContainer) {
                         )
                     }
                 }
+            }
+
+            else -> item {
+                EmptyState(
+                    title = "本期暂无数据",
+                    icon = Icons.Rounded.Insights,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MissingObservationCard(state: ReportUiState, onRetry: () -> Unit) {
+    val palette = LocalYujianPalette.current
+    val missing = state.missingObservations.ifEmpty { listOf("前车画面") }
+    YujianCard {
+        Row(verticalAlignment = Alignment.Top) {
+            Icon(
+                Icons.Rounded.Insights,
+                null,
+                tint = palette.accent,
+                modifier = Modifier.size(19.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "有行程，但缺少有效观测",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(8.dp))
+                missing.forEach { item ->
+                    Text(
+                        text = "· 未采集$item",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textPrimary,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                GhostActionButton(text = "重新读取", onClick = onRetry)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EventLinksCard(
+    links: List<ReportEventLink>,
+    onOpenTripEvent: (String, String) -> Unit,
+) {
+    val palette = LocalYujianPalette.current
+    YujianCard(contentPadding = PaddingValues(16.dp)) {
+        Text(
+            text = "本期事件",
+            style = MaterialTheme.typography.titleMedium,
+            color = palette.textPrimary,
+            modifier = Modifier.semantics { heading() },
+        )
+        Spacer(Modifier.height(8.dp))
+        links.forEach { link ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onOpenTripEvent(link.tripId, link.eventId) }
+                    .padding(vertical = 10.dp, horizontal = 6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = link.typeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accent,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = link.timeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textTertiary,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = link.sourceLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textTertiary,
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = link.headline,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -242,42 +340,19 @@ private fun ReportHero(report: WeeklyReport) {
             ),
     ) {
         Column(Modifier.padding(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Pill(
-                    text = "本周只改一件事",
-                    color = palette.accent,
-                    background = palette.accentSoft,
-                    icon = Icons.Rounded.AutoAwesome,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    report.weekLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textTertiary,
-                )
-            }
-            Spacer(Modifier.height(18.dp))
+            Text(
+                report.weekLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.textTertiary,
+            )
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = report.headline,
                 style = MaterialTheme.typography.headlineLarge,
                 color = palette.textPrimary,
             )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = report.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textSecondary,
-            )
             Spacer(Modifier.height(18.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TrendPill(report.trend.direction, report.trend.percentChange)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "只记录自己的变化",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textTertiary,
-                )
-            }
+            TrendPill(report.trend.direction, report.trend.percentChange)
         }
     }
 }
@@ -359,22 +434,10 @@ private fun TrendHistory(
     }
     YujianCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "最近几周",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.textPrimary,
-                )
-                Text(
-                    "关注习惯出现次数",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textTertiary,
-                )
-            }
-            Pill(
-                text = "不排名",
-                color = palette.textSecondary,
-                background = palette.surfaceElevated,
+            Text(
+                "最近几周",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.textPrimary,
             )
         }
         Spacer(Modifier.height(14.dp))
@@ -438,12 +501,6 @@ private fun WinCard(win: ReportWin) {
             style = MaterialTheme.typography.bodyLarge,
             color = palette.textPrimary,
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "不是成绩，是一次可以重复的动作。",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textTertiary,
-        )
     }
 }
 
@@ -466,18 +523,6 @@ private fun NextPlanCard(report: WeeklyReport) {
         PlanLine("练习", report.nextPlan.practice, palette.positive)
         Spacer(Modifier.height(11.dp))
         PlanLine("目标", report.nextPlan.targetText, palette.textSecondary)
-        Spacer(Modifier.height(14.dp))
-        ConfidenceMeter(
-            value = report.confidence,
-            modifier = Modifier.fillMaxWidth(),
-            color = palette.accent,
-        )
-        Spacer(Modifier.height(5.dp))
-        Text(
-            "本周数据置信度 ${formatPercent(report.confidence)}",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textTertiary,
-        )
     }
 }
 

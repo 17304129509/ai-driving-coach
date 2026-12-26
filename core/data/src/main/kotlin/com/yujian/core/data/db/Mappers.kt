@@ -5,6 +5,7 @@ import com.yujian.core.data.replay.encodeReplay
 
 import com.yujian.core.domain.model.AnalyzedTrip
 import com.yujian.core.domain.model.DataQuality
+import com.yujian.core.domain.model.DriverProfile
 import com.yujian.core.domain.model.DrivingEvent
 import com.yujian.core.domain.model.EventEvidence
 import com.yujian.core.domain.model.EventExplanation
@@ -93,7 +94,7 @@ data class PlanDto(val ifThen: String, val practice: String, val targetText: Str
 object Mappers {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    fun AnalyzedTrip.toTripEntity(): TripEntity = TripEntity(
+    fun AnalyzedTrip.toTripEntity(ownerId: String = DriverProfile.DEFAULT_ID): TripEntity = TripEntity(
         id = id,
         startedAt = startedAtMillis,
         endedAt = endedAtMillis,
@@ -127,6 +128,7 @@ object Mappers {
         notes = notes,
         eligibleFollowMs = eligibleFollowMs,
         createdAt = System.currentTimeMillis(),
+        ownerId = ownerId,
     )
 
     fun AnalyzedTrip.toTelemetryEntities(): List<TelemetryEntity> = telemetry.map {
@@ -350,7 +352,8 @@ object Mappers {
         },
     )
 
-    fun WeeklyReport.toEntity(): WeeklyReportEntity = WeeklyReportEntity(
+    fun WeeklyReport.toEntity(ownerId: String = DriverProfile.DEFAULT_ID): WeeklyReportEntity = WeeklyReportEntity(
+        ownerId = ownerId,
         weekStartEpochDay = weekStartEpochDay,
         weekEndEpochDay = weekEndEpochDay,
         generatedAtMillis = generatedAtMillis,
@@ -414,7 +417,8 @@ object Mappers {
         )
     }
 
-    fun FocusHabit.toEntity(): FocusHabitEntity = FocusHabitEntity(
+    fun FocusHabit.toEntity(ownerId: String = DriverProfile.DEFAULT_ID): FocusHabitEntity = FocusHabitEntity(
+        ownerId = ownerId,
         type = type.name,
         startedAtMillis = startedAtMillis,
         targetText = targetText,

@@ -1,0 +1,40 @@
+角色1迭代最终构建与验证摘要
+日期：2026-12-26（Asia/Shanghai）
+基线：master@4b21e4b + 角色1工作区改动（未提交）
+
+环境
+- Windows, JDK 17.0.12, Gradle 8.13, compileSdk/targetSdk 35, minSdk 26
+- 模拟器：MuMu Android 15, SM-S9260, 1080x1920 物理分辨率，测试横屏 1920x1080；另测竖屏、系统字号 1.3、浅色/深色
+- 无连接真机；模拟器未安装 TalkBack
+
+命令与结果
+- .\gradlew.bat :core:domain:test -> 48 tests / 10 suites，0 failures, 0 errors
+- .\gradlew.bat :app:testDebugUnitTest -> 7 tests / 2 suites，0 failures, 0 errors
+- .\gradlew.bat :app:assembleDebug -> BUILD SUCCESSFUL
+- .\gradlew.bat :app:lintDebug -> BUILD SUCCESSFUL，0 errors / 25 warnings
+- .\gradlew.bat :app:assembleRelease -> BUILD SUCCESSFUL
+- ANDROID_SERIAL=127.0.0.1:16416 .\gradlew.bat :core:data:connectedDebugAndroidTest -> 6 tests, 0 failures (MuMu)
+- ANDROID_SERIAL=127.0.0.1:16416 .\gradlew.bat :app:connectedDebugAndroidTest -> 4 tests, 0 failures (MuMu)
+
+最终产物
+- dist/yujian-1.0.0-role1-iteration-release.apk
+  size: 51056355 bytes
+  SHA-256: 67f9b1aa449cf0178be17abc2332154adbed466f81392fedef22681db5e68fae
+  signer: CN=Yujian, OU=Mobile, O=Yujian, L=Shanghai, ST=Shanghai, C=CN
+  signer SHA-256: 88ff97259d42a028c814af612f9938e8707fe5d2b98bd1a53cf85849573d2ced
+  signature: v2 verified
+- dist/yujian-1.0.0-role1-iteration-debug.apk
+  size: 59319949 bytes
+  SHA-256: d9c63adddb9c79162afae21bd0f2bf2672e90ab3723f522a7008357adee3f86f
+  signer: Android Debug (SHA-256 352acf67df985924b561520572b5ac2c03a27a4d0ed6a240dbec9d93866b703d)
+
+迁移验证
+- 旧 dist/yujian-1.0.0-debug.apk 首次启动，完成引导，自动生成 7 段 DEMO 模拟数据
+- 覆盖安装新 debug（同 debug 签名）：正常启动，新首页显示，数据库 v2 -> v3 无崩溃
+- “我的”页面实测显示：行程 7 段 · 模拟数据 7 段（默认档案“本机驾驶员”）
+
+新测试
+- app 单元测试 7 项：SourceLabelsTest(3) + TripUiTest(4)
+- core:data 仪器测试 6 项：既有 4 项 + Role1OwnershipTest(2：owner 隔离、重复导入保反馈/跨驾驶员独立 ID/非法字段)
+- app 仪器测试 4 项：MainActivitySmokeTest(1) + Role1NavigationTest(3：五入口、两次点击、来源筛选跨 Tab)
+- 最新一次完整仪器测试在添加最后一个测试后重新执行并全部通过

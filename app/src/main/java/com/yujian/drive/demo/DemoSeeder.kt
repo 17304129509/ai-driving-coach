@@ -1,5 +1,6 @@
 package com.yujian.drive.demo
 
+import com.yujian.core.domain.model.DriverProfile
 import com.yujian.core.domain.model.TripSource
 import com.yujian.core.domain.pipeline.TripAnalyzer
 import com.yujian.core.domain.sim.DemoScripts
@@ -23,7 +24,10 @@ class DemoSeeder(private val container: AppContainer) {
     suspend fun seedIfNeeded() = mutex.withLock {
         val settings = container.settingsRepository.settings.first()
         if (settings.demoSeeded) return@withLock
-        if (container.tripRepository.countTrips() > 0) {
+        // The default profile is created by migration 2->3 or a fresh-install
+        // callback. If the user deleted it, never recreate it just to seed examples.
+        if (!container.database.driverDao().exists(DriverProfile.DEFAULT_ID)) return@withLock
+        if (container.tripRepository.countTrips(DriverProfile.DEFAULT_ID) > 0) {
             container.settingsRepository.setDemoSeeded(true)
             return@withLock
         }
@@ -45,11 +49,13 @@ class DemoSeeder(private val container: AppContainer) {
                     val drive = SyntheticDriveGenerator().generate(script)
                     val analysis = TripAnalyzer().analyze(drive.recording)
                     val trip = analysis.trip.copy(source = TripSource.DEMO)
-                    container.tripRepository.saveTrip(trip, analysis.prompts)
+                    container.tripRepository.saveTrip(trip, analysis.prompts, DriverProfile.DEFAULT_ID)
                 }
             }
-            runCatching { container.reportRepository.generate(now) }
-            if (container.tripRepository.countTrips() > 0) {
+            runCatching {
+                container.reportRepository.generate(now, ownerId = DriverProfile.DEFAULT_ID)
+            }
+            if (container.tripRepository.countTrips(DriverProfile.DEFAULT_ID) > 0) {
                 container.settingsRepository.setDemoSeeded(true)
             }
         }

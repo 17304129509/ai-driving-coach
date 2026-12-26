@@ -251,7 +251,7 @@ class HabitAndReportTest {
             ),
         )
         assertTrue(report.isBaseline)
-        assertTrue(report.headline.contains("基线"))
+        assertTrue(report.headline.contains("记录"))
         assertTrue(report.summary.contains("还没有行程"))
         assertTrue(report.metrics.isNotEmpty())
     }

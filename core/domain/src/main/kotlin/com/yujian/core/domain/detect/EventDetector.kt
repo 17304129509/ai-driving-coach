@@ -26,6 +26,7 @@ import kotlin.math.roundToInt
 class EventDetector(
     private val config: DetectionConfig = DetectionConfig(),
     private val idPrefix: String = "e",
+    private val imuModel: ImuEventModel? = null,
 ) {
     private var eventCounter = 0
 
@@ -41,6 +42,9 @@ class EventDetector(
     private var brakeForwardConfidence = 0.0
     private var brakeMaxVertical = 0.0
     private var lastBrakeEnd = Long.MIN_VALUE / 2
+    private var lastModelBrakeEnd = Long.MIN_VALUE / 2
+    private var lastModelCornerEnd = Long.MIN_VALUE / 2
+    private var lastModelAccelEnd = Long.MIN_VALUE / 2
 
     // Harsh acceleration
     private var accelActive = false
@@ -92,6 +96,9 @@ class EventDetector(
         brakeGps = false
         brakeMaxVertical = 0.0
         lastBrakeEnd = Long.MIN_VALUE / 2
+        lastModelBrakeEnd = Long.MIN_VALUE / 2
+        lastModelCornerEnd = Long.MIN_VALUE / 2
+        lastModelAccelEnd = Long.MIN_VALUE / 2
         accelActive = false
         accelStart = 0L
         accelPeak = 0.0
@@ -120,11 +127,15 @@ class EventDetector(
         lastLaneTimestamp = 0L
         lastLaneEnd = Long.MIN_VALUE / 2
         lastKnownLaneWidth = 3.5
+        imuModel?.reset()
     }
 
     fun onSample(sample: VehicleSample, vision: VisionSample?): List<DrivingEvent> {
         val events = mutableListOf<DrivingEvent>()
         lastTimestampMillis = sample.timestampMillis
+        val modelVote = imuModel?.let { model ->
+            runCatching { model.onSample(sample) }.getOrNull()
+        }
         lastSpeedMps = sample.speedMps
 
         detectBrake(sample)?.let { events += it }
@@ -132,6 +143,9 @@ class EventDetector(
         detectCorner(sample)?.let { events += it }
         detectTailgating(sample, vision)?.let { events += it }
         detectLaneDeparture(sample, vision)?.let { events += it }
+        modelBrakeEvent(modelVote, sample, events)?.let { events += it }
+        modelCornerEvent(modelVote, sample, events)?.let { events += it }
+        modelAccelEvent(modelVote, sample, events)?.let { events += it }
 
         if (vision != null) {
             lastVisionTimestamp = vision.timestampMillis
@@ -244,6 +258,143 @@ class EventDetector(
     // ---------------------------------------------------------------------
     // Harsh braking
     // ---------------------------------------------------------------------
+
+    /**
+     * Model-only brake vote. It is additive and bounded: skipped while the threshold
+     * detector is already braking or just produced an event, skipped under the same
+     * debounce as the threshold detector, and skipped at low speed or low confidence.
+     * The threshold path keeps running regardless, so a broken model can never block
+     * detection.
+     */
+    private fun modelBrakeEvent(
+        modelVote: ImuModelVote?,
+        sample: VehicleSample,
+        alreadyDetected: List<DrivingEvent>,
+    ): DrivingEvent? {
+        val vote = modelVote ?: return null
+        if (vote.className != ImuModelClass.HARSH_BRAKE) return null
+        if (vote.confidence < MODEL_MIN_CONFIDENCE) return null
+        if (sample.isStationary || sample.speedMps < config.minSpeedMps) return null
+        if (brakeActive) return null
+        if (alreadyDetected.any { it.type == EventType.HARSH_BRAKE }) return null
+        val now = sample.timestampMillis
+        val debounce = config.harshBrakeDebounceSeconds * 1000
+        if (now - lastBrakeEnd < debounce) return null
+        if (now - lastModelBrakeEnd < debounce) return null
+        lastModelBrakeEnd = now
+        val duration = ((vote.windowEndMillis - vote.windowStartMillis) / 1000.0).coerceAtLeast(0.5)
+        return DrivingEvent(
+            id = nextId(EventType.HARSH_BRAKE, vote.windowStartMillis),
+            type = EventType.HARSH_BRAKE,
+            startMillis = vote.windowStartMillis,
+            endMillis = vote.windowEndMillis,
+            durationSeconds = duration,
+            peakValue = sample.longitudinalAccel,
+            severity = if (vote.confidence >= 0.9) EventSeverity.MODERATE else EventSeverity.MILD,
+            confidence = (0.55 + 0.40 * vote.confidence).coerceIn(0.3, 0.95),
+            speedMps = sample.speedMps,
+            evidence = EventEvidence(
+                peakValue = sample.longitudinalAccel,
+                durationSeconds = duration,
+                speedMps = sample.speedMps,
+                timeHeadwaySeconds = lastKnownThw,
+                verticalRms = abs(sample.verticalAccel),
+                reasons = listOf(
+                    "IMU 模型判定急刹（置信度 %.2f）".format(
+                        java.util.Locale.CHINA,
+                        vote.confidence,
+                    ),
+                    "模型 ${vote.modelVersion}",
+                ),
+            ),
+        )
+    }
+
+    /** Model-only sharp-turn vote; skipped while the threshold corner detector is active. */
+    private fun modelCornerEvent(
+        modelVote: ImuModelVote?,
+        sample: VehicleSample,
+        alreadyDetected: List<DrivingEvent>,
+    ): DrivingEvent? {
+        val vote = modelVote ?: return null
+        if (vote.className != ImuModelClass.HARSH_CORNER) return null
+        if (vote.confidence < MODEL_MIN_CONFIDENCE) return null
+        if (sample.isStationary || sample.speedMps < 5.0) return null
+        if (cornerActive) return null
+        if (alreadyDetected.any { it.type == EventType.HARSH_CORNER }) return null
+        val now = sample.timestampMillis
+        val debounce = config.harshCornerDebounceSeconds * 1000
+        if (now - lastCornerEnd < debounce) return null
+        if (now - lastModelCornerEnd < debounce) return null
+        lastModelCornerEnd = now
+        val duration = ((vote.windowEndMillis - vote.windowStartMillis) / 1000.0).coerceAtLeast(0.5)
+        return DrivingEvent(
+            id = nextId(EventType.HARSH_CORNER, vote.windowStartMillis),
+            type = EventType.HARSH_CORNER,
+            startMillis = vote.windowStartMillis,
+            endMillis = vote.windowEndMillis,
+            durationSeconds = duration,
+            peakValue = sample.lateralAccel,
+            severity = if (vote.confidence >= 0.9) EventSeverity.MODERATE else EventSeverity.MILD,
+            confidence = (0.55 + 0.40 * vote.confidence).coerceIn(0.3, 0.95),
+            speedMps = sample.speedMps,
+            evidence = EventEvidence(
+                peakValue = sample.lateralAccel,
+                durationSeconds = duration,
+                speedMps = sample.speedMps,
+                reasons = listOf(
+                    "IMU 模型判定急转（置信度 %.2f）".format(
+                        java.util.Locale.CHINA,
+                        vote.confidence,
+                    ),
+                    "模型 ${vote.modelVersion}",
+                ),
+            ),
+        )
+    }
+
+    /** Model-only harsh-acceleration vote; skipped while the threshold detector is active. */
+    private fun modelAccelEvent(
+        modelVote: ImuModelVote?,
+        sample: VehicleSample,
+        alreadyDetected: List<DrivingEvent>,
+    ): DrivingEvent? {
+        val vote = modelVote ?: return null
+        if (vote.className != ImuModelClass.HARSH_ACCEL) return null
+        if (vote.confidence < MODEL_MIN_CONFIDENCE) return null
+        if (sample.isStationary || sample.speedMps < config.minSpeedMps) return null
+        if (accelActive) return null
+        if (alreadyDetected.any { it.type == EventType.HARSH_ACCEL }) return null
+        val now = sample.timestampMillis
+        val debounce = config.harshAccelDebounceSeconds * 1000
+        if (now - lastAccelEnd < debounce) return null
+        if (now - lastModelAccelEnd < debounce) return null
+        lastModelAccelEnd = now
+        val duration = ((vote.windowEndMillis - vote.windowStartMillis) / 1000.0).coerceAtLeast(0.5)
+        return DrivingEvent(
+            id = nextId(EventType.HARSH_ACCEL, vote.windowStartMillis),
+            type = EventType.HARSH_ACCEL,
+            startMillis = vote.windowStartMillis,
+            endMillis = vote.windowEndMillis,
+            durationSeconds = duration,
+            peakValue = sample.longitudinalAccel,
+            severity = if (vote.confidence >= 0.9) EventSeverity.MODERATE else EventSeverity.MILD,
+            confidence = (0.55 + 0.40 * vote.confidence).coerceIn(0.3, 0.95),
+            speedMps = sample.speedMps,
+            evidence = EventEvidence(
+                peakValue = sample.longitudinalAccel,
+                durationSeconds = duration,
+                speedMps = sample.speedMps,
+                reasons = listOf(
+                    "IMU 模型判定急加速（置信度 %.2f）".format(
+                        java.util.Locale.CHINA,
+                        vote.confidence,
+                    ),
+                    "模型 ${vote.modelVersion}",
+                ),
+            ),
+        )
+    }
 
     private fun detectBrake(sample: VehicleSample): DrivingEvent? {
         if (sample.isStationary || sample.speedMps < config.minSpeedMps) return closeBrake(sample)
@@ -651,5 +802,10 @@ class EventDetector(
     private fun nextId(type: EventType, startMillis: Long): String {
         eventCounter++
         return "$idPrefix-${type.name.lowercase(java.util.Locale.ROOT)}-$startMillis-$eventCounter"
+    }
+
+    private companion object {
+        /** Below this the model adds nothing; the threshold detector is already handling it. */
+        const val MODEL_MIN_CONFIDENCE = 0.65
     }
 }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,34 +16,46 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yujian.drive.data.AppContainer
-import com.yujian.drive.ui.components.Pill
+import com.yujian.drive.session.SessionPhase
+import com.yujian.drive.ui.components.GhostActionButton
+import com.yujian.drive.ui.components.NonCountingBadge
+import com.yujian.drive.ui.components.NoticeBanner
 import com.yujian.drive.ui.components.PrimaryActionButton
 import com.yujian.drive.ui.components.YujianCard
 import com.yujian.drive.ui.theme.LocalYujianPalette
@@ -54,9 +65,6 @@ import kotlinx.coroutines.launch
 private data class DemoScenario(
     val id: String,
     val title: String,
-    val subtitle: String,
-    val description: String,
-    val meta: String,
     val icon: ImageVector,
     val color: Color,
 )
@@ -68,39 +76,55 @@ fun DemoScreen(
     onStarted: () -> Unit,
 ) {
     val vm: DemoViewModel = viewModel(factory = DemoViewModel.factory(container))
+    val state by vm.state.collectAsStateWithLifecycle()
     val palette = LocalYujianPalette.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var showClearDialog by remember { mutableStateOf(false) }
 
     val scenarios = listOf(
         DemoScenario(
             id = "ramp",
-            title = "晚高峰 · 匝道并线",
-            subtitle = "最完整的一段",
-            description = "城市道路 → 匝道并线 → 高速重刹 → 拥堵。展示跟车过近、急刹、语音提醒与三张事件卡。",
-            meta = "4 分 14 秒原始行程 · 6× 回放约 43 秒",
+            title = "通勤匝道",
             icon = Icons.Rounded.DirectionsCar,
             color = palette.accent,
         ),
         DemoScenario(
             id = "highway",
-            title = "周末 · 长途高速",
-            subtitle = "看长距离场景",
-            description = "高速巡航、一次前车急刹、拥堵下匝道。适合观察场景 HMM 与车距恢复。",
-            meta = "约 7 分钟原始行程 · 6× 回放约 70 秒",
+            title = "周末高速",
             icon = Icons.Rounded.WbSunny,
             color = Color(0xFF7EB8FF),
         ),
         DemoScenario(
             id = "night",
-            title = "雨夜 · 被远光晃到",
-            subtitle = "安静与降级",
-            description = "夜间、湿滑路面、车道轻微偏移。展示低置信度事件只记录、不打扰。",
-            meta = "约 4 分钟原始行程 · 6× 回放约 40 秒",
+            title = "雨夜",
             icon = Icons.Rounded.Nightlight,
             color = palette.positive,
         ),
     )
+
+    fun launchScenario(scenarioId: String) {
+        if (vm.start(scenarioId)) {
+            onStarted()
+        } else {
+            val runnerMessage = vm.failureMessage()
+            vm.consumeRunnerMessage()
+            val fallback = when {
+                container.sessionStore.phase.value != SessionPhase.IDLE ->
+                    "当前有行程正在记录，请结束后再开始模拟驾驶。"
+                state.ownerId.isBlank() -> "请先在「我的」创建驾驶员档案。"
+                else -> "无法启动模拟驾驶，请稍后重试。"
+            }
+            scope.launch { snackbar.showSnackbar(runnerMessage ?: fallback) }
+        }
+    }
+
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            snackbar.showSnackbar(it)
+            vm.consumeMessage()
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(palette.background)) {
         LazyColumn(
@@ -113,30 +137,84 @@ fun DemoScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.Rounded.ArrowBack, "返回", tint = palette.textPrimary)
                     }
-                    Column(Modifier.padding(start = 4.dp)) {
+                    Text(
+                        text = "模拟驾驶",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = palette.textPrimary,
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .semantics { heading() },
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                NonCountingBadge("预览，不计入统计")
+            }
+
+            if (!state.isLoadingSampleCount && state.ownerId.isBlank()) {
+                item {
+                    NoticeBanner(
+                        text = "请先创建驾驶员档案",
+                        icon = Icons.Rounded.CloudOff,
+                    )
+                }
+            }
+            if (state.phase != SessionPhase.IDLE) {
+                item {
+                    NoticeBanner(
+                        text = "正在记录中",
+                        icon = Icons.Rounded.PlayCircle,
+                    )
+                }
+            }
+
+            if (state.lastScenarioId != null) {
+                val lastName = scenarios.firstOrNull { it.id == state.lastScenarioId }?.title ?: "上一段"
+                item {
+                    YujianCard(contentPadding = PaddingValues(16.dp)) {
                         Text(
-                            "模拟一次行程",
-                            style = MaterialTheme.typography.headlineSmall,
+                            text = "上次播放 · $lastName",
+                            style = MaterialTheme.typography.titleMedium,
                             color = palette.textPrimary,
                         )
-                        Text(
-                            "不需要真车 · 同一套分析内核",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textSecondary,
+                        Spacer(Modifier.height(10.dp))
+                        GhostActionButton(
+                            text = if (state.canStart) "重放上一段" else "记录中，暂不可重放",
+                            icon = Icons.Rounded.Replay,
+                            enabled = state.canStart,
+                            onClick = { state.lastScenarioId?.let { launchScenario(it) } },
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+            }
+
+            item {
+                YujianCard(contentPadding = PaddingValues(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (state.isLoadingSampleCount) "模拟样例" else "模拟样例 ${state.sampleCount} 段",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        TextButton(
+                            enabled = state.ownerId.isNotBlank() && !state.clearingSamples && state.phase == SessionPhase.IDLE,
+                            onClick = { showClearDialog = true },
+                        ) {
+                            Icon(Icons.Rounded.DeleteSweep, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("清除样例")
+                        }
+                    }
+                }
+            }
+
+            item {
                 Text(
-                    text = "选一段路，看看驭见\n什么时候开口，什么时候闭嘴。",
-                    style = MaterialTheme.typography.displaySmall,
+                    text = "选择场景",
+                    style = MaterialTheme.typography.titleLarge,
                     color = palette.textPrimary,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "6× 加速回放，真实结构的 IMU、GPS、后摄观测。事件会在你眼前发生，行程结束后自动生成事件卡与周报。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary,
+                    modifier = Modifier.semantics { heading() },
                 )
             }
 
@@ -153,71 +231,54 @@ fun DemoScreen(
                             Icon(scenario.icon, null, tint = scenario.color, modifier = Modifier.size(21.dp))
                         }
                         Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    scenario.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = palette.textPrimary,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Pill(
-                                    text = scenario.subtitle,
-                                    color = scenario.color,
-                                    background = scenario.color.copy(alpha = 0.12f),
-                                )
-                            }
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                scenario.meta,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textTertiary,
-                            )
-                        }
+                        Text(
+                            scenario.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.textPrimary,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { heading() },
+                        )
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        scenario.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
                     Spacer(Modifier.height(14.dp))
                     PrimaryActionButton(
-                        text = "开始回放",
-                        icon = Icons.Rounded.PlayCircle,
-                        onClick = {
-                            if (vm.start(scenario.id)) {
-                                onStarted()
-                            } else {
-                                scope.launch { snackbar.showSnackbar("已经有一段行程在记录中。") }
-                            }
+                        text = when {
+                            state.phase != SessionPhase.IDLE -> "记录中，暂不可启动"
+                            state.ownerId.isBlank() -> "请先创建驾驶员档案"
+                            else -> "开始回放"
                         },
+                        icon = Icons.Rounded.PlayCircle,
+                        enabled = state.canStart,
+                        onClick = { launchScenario(scenario.id) },
                     )
                 }
             }
 
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.surface.copy(alpha = 0.7f))
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.CloudOff, null, tint = palette.positive, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(9.dp))
-                    Text(
-                        "模拟数据在本机生成，不上传。结束后会以「示例」标记保存，可在设置里一键清除。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary,
-                    )
-                }
-            }
         }
         SnackbarHost(
             hostState = snackbar,
             modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+        )
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text("清除模拟样例？") },
+            text = {
+                Text("删除当前驾驶员的 ${state.sampleCount} 段模拟数据？")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearDialog = false
+                        vm.clearSamples()
+                    },
+                ) { Text("清除", color = palette.negative, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) { Text("取消") }
+            },
         )
     }
 }

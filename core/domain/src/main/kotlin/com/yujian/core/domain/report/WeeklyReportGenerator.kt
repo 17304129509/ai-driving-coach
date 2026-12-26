@@ -190,7 +190,7 @@ class WeeklyReportGenerator(
         currentCount: Int,
         focus: HabitType,
     ): String = when {
-        isBaseline -> "先给这一周留个基线"
+        isBaseline -> "这周先记录，下一周再比较"
         currentCount == 0 -> "这周，${focus.labelZh}没有出现"
         trend.direction == TrendDirection.IMPROVING -> "这周，${focus.labelZh}变少了"
         trend.direction == TrendDirection.WORSENING -> "这周车距偏紧，先把原因看清楚"

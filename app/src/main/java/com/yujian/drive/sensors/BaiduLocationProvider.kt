@@ -22,6 +22,7 @@ class BaiduLocationProvider(
     private val onLocation: (LocationSample) -> Unit,
     private val onNavigation: (NavigationContext) -> Unit,
     private val onStatus: (String) -> Unit,
+    private val clock: SessionClock = SessionClock.start(),
 ) {
     private var client: LocationClient? = null
     private val listener = object : BDLocationListener {
@@ -78,7 +79,7 @@ class BaiduLocationProvider(
         if (!isValidFix(type)) {
             return
         }
-        val timestamp = System.currentTimeMillis()
+        val timestamp = clock.wallMillisNow()
         val speedKmh = location.speed.toDouble().coerceAtLeast(0.0)
         val bearing = location.direction.toDouble()
         val accuracy = location.radius.toDouble().takeIf { it > 0.0 } ?: 50.0

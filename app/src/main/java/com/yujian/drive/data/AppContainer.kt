@@ -2,6 +2,7 @@ package com.yujian.drive.data
 
 import android.content.Context
 import com.yujian.core.data.db.YujianDatabase
+import com.yujian.core.data.repository.DriverRepository
 import com.yujian.core.data.repository.HabitRepository
 import com.yujian.core.data.repository.ReportRepository
 import com.yujian.core.data.repository.TripRepository
@@ -32,6 +33,16 @@ class AppContainer(private val context: Context) {
     }
 
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(context) }
+
+    val driverRepository: DriverRepository by lazy {
+        DriverRepository(
+            driverDao = database.driverDao(),
+            tripDao = database.tripDao(),
+            reportDao = database.weeklyReportDao(),
+            focusDao = database.focusHabitDao(),
+            settingsRepository = settingsRepository,
+        )
+    }
 
     val aiProxyClient: HttpAiProxyClient by lazy {
         HttpAiProxyClient(

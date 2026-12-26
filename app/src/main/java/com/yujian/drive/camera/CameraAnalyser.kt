@@ -2,6 +2,7 @@ package com.yujian.drive.camera
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -9,6 +10,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -23,9 +25,19 @@ import com.yujian.drive.vision.HybridLaneDetector
 import com.yujian.drive.vision.LumaConverter
 import com.yujian.drive.vision.VehicleDetector
 import com.yujian.drive.vision.VehicleDetectorBackend
+import com.yujian.drive.sensors.SessionClock
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** Frame counters published to the record page. Only real analysed frames move these. */
+data class CameraFrameStats(
+    val fps: Double?,
+    val lastFrameElapsedRealtimeMs: Long,
+    val inferenceLatencyMs: Double?,
+)
 
 /**
  * CameraX analysis pipeline: YUV frame -> Hybrid LiteRT/geometric lane detection ->
@@ -40,6 +52,8 @@ class CameraAnalyser(
     private val speedProvider: () -> Double,
     private val onStatus: (String?) -> Unit,
     preferredVehicleBackend: VehicleDetectorBackend = VehicleDetectorBackend.YOLO11N,
+    private val onFrameStats: (CameraFrameStats) -> Unit = {},
+    private val clock: SessionClock = SessionClock.start(),
 ) {
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val analyserExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -56,6 +70,16 @@ class CameraAnalyser(
     private var videoFile: File? = null
     private var frameCounter = 0
     private var lastAnalysedAt = 0L
+    private var lastStatsEmitAt = 0L
+    private var fpsWindowStart = 0L
+    private var fpsWindowFrames = 0
+    private var measuredFps: Double? = null
+    @Volatile
+    private var bindError: String? = null
+    @Volatile
+    private var videoError: String? = null
+    @Volatile
+    private var videoFinalizeLatch: CountDownLatch? = null
     private val running = AtomicBoolean(false)
     private val stopped = AtomicBoolean(false)
     private var lastStatus: String? = null
@@ -63,6 +87,12 @@ class CameraAnalyser(
     fun vehicleStatus() = vehicleDetector.status.value
 
     fun laneStatus() = laneDetector.status.value
+
+    fun currentBindError(): String? = bindError
+
+    fun currentVideoError(): String? = videoError
+
+    fun isVideoActive(): Boolean = recording != null
 
     fun switchVehicleBackend(backend: VehicleDetectorBackend) = vehicleDetector.switchBackend(backend)
 
@@ -117,10 +147,20 @@ class CameraAnalyser(
                             context,
                             FileOutputOptions.Builder(file).build(),
                         )
-                        recording = pending.start(ContextCompat.getMainExecutor(context)) { }
+                        val latch = CountDownLatch(1)
+                        videoFinalizeLatch = latch
+                        recording = pending.start(analyserExecutor) { event ->
+                            if (event is VideoRecordEvent.Finalize) {
+                                if (event.hasError()) {
+                                    videoError = "录像收尾失败（错误码 ${event.error}）"
+                                }
+                                latch.countDown()
+                            }
+                        }
                         recorder = record
                         boundWithVideo = true
                     }.onFailure {
+                        videoError = "视频录制不可用：${it.message ?: it.javaClass.simpleName}"
                         lastStatus = "视频录制不可用，继续分析画面"
                     }
                 }
@@ -134,9 +174,11 @@ class CameraAnalyser(
                 }
                 cameraProvider = provider
                 running.set(true)
+                bindError = null
                 onStatus(lastStatus)
             } catch (error: Exception) {
-                lastStatus = "后摄分析不可用：${error.message ?: error.javaClass.simpleName}"
+                bindError = "后摄不可用：${error.message ?: error.javaClass.simpleName}"
+                lastStatus = bindError
                 onStatus(lastStatus)
             }
         }, mainExecutor)
@@ -151,6 +193,12 @@ class CameraAnalyser(
             runCatching { recording?.stop() }
             recording = null
             recorder = null
+            videoFinalizeLatch?.let { latch ->
+                if (!latch.await(2, TimeUnit.SECONDS)) {
+                    videoError = "录像未在 2 秒内完成收尾"
+                }
+            }
+            videoFinalizeLatch = null
             runCatching { cameraProvider?.unbindAll() }
             cameraProvider = null
             // The native detectors must outlive any inference already on the frame executor.
@@ -170,14 +218,15 @@ class CameraAnalyser(
             image.close()
             return
         }
-        val timestamp = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
         // The analysis core is designed for ~5 fps. CameraX may deliver 30 fps; skipping
         // frames keeps the phone cool and the battery target realistic.
-        if (timestamp - lastAnalysedAt < ANALYSIS_INTERVAL_MS) {
+        if (nowElapsed - lastAnalysedAt < ANALYSIS_INTERVAL_MS) {
             image.close()
             return
         }
-        lastAnalysedAt = timestamp
+        lastAnalysedAt = nowElapsed
+        val timestamp = clock.wallMillisNow()
         var bitmap: Bitmap? = null
         var prepared: Bitmap? = null
         try {
@@ -220,6 +269,7 @@ class CameraAnalyser(
                 inferenceLatencyMs = detMeta?.latencyMs ?: vStatus.lastInferenceMs,
             )
             if (running.get()) onVision(vision)
+            emitFrameStats(detMeta?.latencyMs ?: vStatus.lastInferenceMs)
         } catch (_: Exception) {
             // A single bad frame must never stop the camera pipeline.
         } finally {
@@ -231,5 +281,29 @@ class CameraAnalyser(
 
     companion object {
         private const val ANALYSIS_INTERVAL_MS = 180L
+        private const val FPS_WINDOW_MS = 2_000L
+        private const val STATS_EMIT_INTERVAL_MS = 500L
+    }
+
+    private fun emitFrameStats(latencyMs: Double?) {
+        val now = SystemClock.elapsedRealtime()
+        if (fpsWindowStart == 0L) fpsWindowStart = now
+        fpsWindowFrames++
+        val window = now - fpsWindowStart
+        if (window >= FPS_WINDOW_MS) {
+            measuredFps = fpsWindowFrames * 1000.0 / window
+            fpsWindowFrames = 0
+            fpsWindowStart = now
+        }
+        if (lastStatsEmitAt == 0L || now - lastStatsEmitAt >= STATS_EMIT_INTERVAL_MS) {
+            lastStatsEmitAt = now
+            onFrameStats(
+                CameraFrameStats(
+                    fps = measuredFps,
+                    lastFrameElapsedRealtimeMs = now,
+                    inferenceLatencyMs = latencyMs,
+                ),
+            )
+        }
     }
 }

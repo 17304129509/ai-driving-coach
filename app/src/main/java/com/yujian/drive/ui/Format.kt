@@ -92,16 +92,6 @@ fun formatRate(value: Double): String = String.format(Locale.CHINA, "%.1f", valu
 
 fun formatNumber(value: Double): String = String.format(Locale.CHINA, "%.1f", value)
 
-fun timeOfDayGreeting(timestampMillis: Long): String {
-    val hour = Instant.ofEpochMilli(timestampMillis).atZone(zone).hour
-    return when (hour) {
-        in 5..10 -> "早上好"
-        in 11..13 -> "中午好"
-        in 14..18 -> "下午好"
-        else -> "晚上好"
-    }
-}
-
 fun isSameWeek(timestampMillis: Long, nowMillis: Long): Boolean {
     val date = Instant.ofEpochMilli(timestampMillis).atZone(zone).toLocalDate()
     val now = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()

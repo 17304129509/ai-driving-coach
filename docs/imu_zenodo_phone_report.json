@@ -1,0 +1,391 @@
+{
+  "version": "imu-event-cnn-zenodo-v1",
+  "window_samples": 100,
+  "sample_rate_hz": 50,
+  "channels": [
+    "longitudinal_accel_mps2",
+    "lateral_accel_mps2",
+    "vertical_accel_mps2",
+    "yaw_rate_rads"
+  ],
+  "labels": [
+    "normal",
+    "harsh_brake",
+    "sharp_turn"
+  ],
+  "mean": [
+    -0.06760220229625702,
+    0.025635596364736557,
+    0.18668143451213837,
+    0.0018914908869192004
+  ],
+  "std": [
+    0.9779221415519714,
+    0.9699133634567261,
+    0.6255025863647461,
+    0.11273849755525589
+  ],
+  "p_threshold": 0.7,
+  "p_threshold_brake": 0.7,
+  "thresholds": {
+    "harsh_brake": 0.7,
+    "sharp_turn": 0.7
+  },
+  "model_bytes": 100564,
+  "source": "Zenodo Driving Events Dataset (CC BY 4.0, 10.5281/zenodo.6570972)",
+  "source_license": "CC BY 4.0",
+  "note": "Single driver, 3 trips, scripted aggressive manoeuvres, 400 Hz phone IMU. No speed/GPS, no speed-bump/pothole/phone-movement labels. Public-data preliminary evidence only; A7 speed-bump criterion stays pending.",
+  "weak_supervision": null,
+  "limitations": [
+    "Public sources are not phone-recording sessions from this team; treat as preliminary.",
+    "CC0 (Harvard Driving Events) event intervals are weak kinematic labels derived from activity-run metadata.",
+    "BYD is car-mounted ~20 Hz; CC0 is phone-mounted ~8.8 Hz. Both resampled to 50 Hz; no new information.",
+    "No speed/GPS speed gate in the offline threshold baseline.",
+    "Sharp-turn, accel and lane-change classes have fewer independent events than braking.",
+    "A7 speed-bump false-alarm criterion remains untested without labelled bump/pothole data."
+  ],
+  "training_windows": 18681,
+  "training_class_counts": [
+    16762.0,
+    385.0,
+    1534.0
+  ],
+  "cv_window_accuracy": 0.868208340024624,
+  "cv_event_level": {
+    "by_class": {
+      "harsh_brake": {
+        "tp": 19,
+        "fp": 103,
+        "fn": 3,
+        "recall": 0.8636363636363636,
+        "precision": 0.1557377049180328,
+        "gt_events": 22
+      },
+      "sharp_turn": {
+        "tp": 46,
+        "fp": 67,
+        "fn": 2,
+        "recall": 0.9583333333333334,
+        "precision": 0.40707964601769914,
+        "gt_events": 48
+      }
+    },
+    "threshold_baseline_harsh_brake": {
+      "tp": 12,
+      "fp": 27,
+      "fn": 10,
+      "recall": 0.5454545454545454,
+      "precision": 0.3076923076923077
+    },
+    "threshold_plus_model_harsh_brake": {
+      "tp": 19,
+      "fp": 105,
+      "fn": 3,
+      "recall": 0.8636363636363636,
+      "precision": 0.1532258064516129
+    },
+    "by_source": {
+      "zenodo": {
+        "by_class": {
+          "harsh_brake": {
+            "tp": 19,
+            "fp": 103,
+            "fn": 3,
+            "recall": 0.8636363636363636,
+            "precision": 0.1557377049180328,
+            "gt_events": 22
+          },
+          "sharp_turn": {
+            "tp": 46,
+            "fp": 67,
+            "fn": 2,
+            "recall": 0.9583333333333334,
+            "precision": 0.40707964601769914,
+            "gt_events": 48
+          }
+        },
+        "threshold_baseline_harsh_brake": {
+          "tp": 12,
+          "fp": 27,
+          "fn": 10,
+          "recall": 0.5454545454545454,
+          "precision": 0.3076923076923077
+        },
+        "threshold_plus_model_harsh_brake": {
+          "tp": 19,
+          "fp": 105,
+          "fn": 3,
+          "recall": 0.8636363636363636,
+          "precision": 0.1532258064516129
+        }
+      }
+    }
+  },
+  "folds": [
+    {
+      "fold": "leave_trip_1",
+      "test_sessions": [
+        "zenodo_trip_1"
+      ],
+      "train_windows": 10979,
+      "test_windows": 7702,
+      "train_class_counts": [
+        10317.0,
+        106.0,
+        556.0
+      ],
+      "test_class_counts": [
+        6445,
+        279,
+        978
+      ],
+      "window_confusion_matrix": [
+        [
+          5751,
+          392,
+          302
+        ],
+        [
+          128,
+          151,
+          0
+        ],
+        [
+          330,
+          17,
+          631
+        ]
+      ],
+      "window_accuracy": 0.8482212412360426,
+      "event_level": {
+        "harsh_brake": {
+          "tp": 12,
+          "fp": 42,
+          "fn": 3,
+          "gt_events": 15
+        },
+        "sharp_turn": {
+          "tp": 27,
+          "fp": 27,
+          "fn": 2,
+          "gt_events": 29
+        }
+      },
+      "event_level_by_source": {
+        "zenodo": {
+          "harsh_brake": {
+            "tp": 12,
+            "fp": 42,
+            "fn": 3,
+            "gt_events": 15
+          },
+          "sharp_turn": {
+            "tp": 27,
+            "fp": 27,
+            "fn": 2,
+            "gt_events": 29
+          }
+        }
+      },
+      "threshold_plus_model_harsh_brake": {
+        "tp": 12,
+        "fp": 42,
+        "fn": 3
+      },
+      "threshold_baseline_harsh_brake": {
+        "tp": 8,
+        "fp": 14,
+        "fn": 7
+      },
+      "mean": [
+        -0.09684433788061142,
+        0.09742096066474915,
+        0.2058115154504776,
+        -0.0026100771501660347
+      ],
+      "std": [
+        0.8572806715965271,
+        0.9602514505386353,
+        0.607475757598877,
+        0.10761620849370956
+      ]
+    },
+    {
+      "fold": "leave_trip_2",
+      "test_sessions": [
+        "zenodo_trip_2"
+      ],
+      "train_windows": 15456,
+      "test_windows": 3225,
+      "train_class_counts": [
+        13975.0,
+        279.0,
+        1202.0
+      ],
+      "test_class_counts": [
+        2787,
+        106,
+        332
+      ],
+      "window_confusion_matrix": [
+        [
+          2581,
+          93,
+          113
+        ],
+        [
+          25,
+          81,
+          0
+        ],
+        [
+          88,
+          4,
+          240
+        ]
+      ],
+      "window_accuracy": 0.8998449612403101,
+      "event_level": {
+        "harsh_brake": {
+          "tp": 7,
+          "fp": 12,
+          "fn": 0,
+          "gt_events": 7
+        },
+        "sharp_turn": {
+          "tp": 11,
+          "fp": 8,
+          "fn": 0,
+          "gt_events": 11
+        }
+      },
+      "event_level_by_source": {
+        "zenodo": {
+          "harsh_brake": {
+            "tp": 7,
+            "fp": 12,
+            "fn": 0,
+            "gt_events": 7
+          },
+          "sharp_turn": {
+            "tp": 11,
+            "fp": 8,
+            "fn": 0,
+            "gt_events": 11
+          }
+        }
+      },
+      "threshold_plus_model_harsh_brake": {
+        "tp": 7,
+        "fp": 14,
+        "fn": 0
+      },
+      "threshold_baseline_harsh_brake": {
+        "tp": 4,
+        "fp": 8,
+        "fn": 3
+      },
+      "mean": [
+        -0.04497063159942627,
+        0.02215234562754631,
+        0.1891918033361435,
+        0.004257843364030123
+      ],
+      "std": [
+        0.9726272821426392,
+        0.9702194929122925,
+        0.5965798497200012,
+        0.10932417958974838
+      ]
+    },
+    {
+      "fold": "leave_trip_3",
+      "test_sessions": [
+        "zenodo_trip_3"
+      ],
+      "train_windows": 10927,
+      "test_windows": 7754,
+      "train_class_counts": [
+        9232.0,
+        385.0,
+        1310.0
+      ],
+      "test_class_counts": [
+        7530,
+        0,
+        224
+      ],
+      "window_confusion_matrix": [
+        [
+          6644,
+          371,
+          515
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          82,
+          2,
+          140
+        ]
+      ],
+      "window_accuracy": 0.8749032757286562,
+      "event_level": {
+        "harsh_brake": {
+          "tp": 0,
+          "fp": 49,
+          "fn": 0,
+          "gt_events": 0
+        },
+        "sharp_turn": {
+          "tp": 8,
+          "fp": 32,
+          "fn": 0,
+          "gt_events": 8
+        }
+      },
+      "event_level_by_source": {
+        "zenodo": {
+          "harsh_brake": {
+            "tp": 0,
+            "fp": 49,
+            "fn": 0,
+            "gt_events": 0
+          },
+          "sharp_turn": {
+            "tp": 8,
+            "fp": 32,
+            "fn": 0,
+            "gt_events": 8
+          }
+        }
+      },
+      "threshold_plus_model_harsh_brake": {
+        "tp": 0,
+        "fp": 49,
+        "fn": 0
+      },
+      "threshold_baseline_harsh_brake": {
+        "tp": 0,
+        "fp": 5,
+        "fn": 0
+      },
+      "mean": [
+        -0.07021678984165192,
+        -0.04156867414712906,
+        0.16390793025493622,
+        0.0030691407155245543
+      ],
+      "std": [
+        1.0917654037475586,
+        0.9743290543556213,
+        0.6802555918693542,
+        0.12200938910245895
+      ]
+    }
+  ],
+  "keras_vs_tflite_max_abs_delta": 1.1920928955078125e-07
+}

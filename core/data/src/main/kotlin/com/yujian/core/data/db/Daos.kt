@@ -6,7 +6,14 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.yujian.core.domain.model.DriverProfile
 import kotlinx.coroutines.flow.Flow
+
+data class TodayAggregate(
+    val tripCount: Int,
+    val distanceMeters: Double,
+    val eventCount: Int,
+)
 
 @Dao
 interface TripDao {
@@ -65,59 +72,150 @@ interface TripDao {
         insertPrompts(prompts)
     }
 
+    // ---- Owner-aware trip reads -------------------------------------------------
+
     @Transaction
-    @Query("SELECT * FROM trips WHERE id = :tripId")
-    suspend fun loadTrip(tripId: String): TripWithDetails?
+    @Query("SELECT * FROM trips WHERE id = :tripId AND ownerId = :ownerId")
+    suspend fun loadTrip(tripId: String, ownerId: String): TripWithDetails?
+
+    /** Legacy default-owner overload. */
+    @Transaction
+    suspend fun loadTrip(tripId: String): TripWithDetails? = loadTrip(tripId, DriverProfile.DEFAULT_ID)
 
     @Transaction
     @Query("SELECT * FROM trips ORDER BY endedAt DESC")
     suspend fun loadAllTrips(): List<TripWithDetails>
 
     @Transaction
-    @Query("SELECT * FROM trips WHERE endedAt >= :sinceMillis ORDER BY endedAt DESC")
-    suspend fun loadTripsSince(sinceMillis: Long): List<TripWithDetails>
+    @Query("SELECT * FROM trips WHERE ownerId = :ownerId ORDER BY endedAt DESC")
+    suspend fun loadAllTrips(ownerId: String): List<TripWithDetails>
 
     @Transaction
-    @Query("SELECT * FROM trips WHERE source = :source AND endedAt >= :sinceMillis ORDER BY endedAt DESC")
-    suspend fun loadSourceSince(source: String, sinceMillis: Long): List<TripWithDetails>
+    @Query("SELECT * FROM trips WHERE ownerId = :ownerId AND endedAt >= :sinceMillis ORDER BY endedAt DESC")
+    suspend fun loadTripsSince(ownerId: String, sinceMillis: Long): List<TripWithDetails>
 
-    @Query("SELECT endedAt FROM trips WHERE source = :source AND endedAt < :before ORDER BY endedAt DESC")
-    suspend fun sourceEndDates(source: String, before: Long): List<Long>
+    /** Legacy default-owner overload. */
+    @Transaction
+    suspend fun loadTripsSince(sinceMillis: Long): List<TripWithDetails> =
+        loadTripsSince(DriverProfile.DEFAULT_ID, sinceMillis)
 
-    @Query("SELECT EXISTS(SELECT 1 FROM trips WHERE source = :source)")
-    suspend fun hasSource(source: String): Boolean
+    @Transaction
+    @Query(
+        "SELECT * FROM trips WHERE ownerId = :ownerId AND source = :source " +
+            "AND endedAt >= :sinceMillis ORDER BY endedAt DESC",
+    )
+    suspend fun loadSourceSince(ownerId: String, source: String, sinceMillis: Long): List<TripWithDetails>
+
+    /** Legacy default-owner overload. */
+    @Transaction
+    suspend fun loadSourceSince(source: String, sinceMillis: Long): List<TripWithDetails> =
+        loadSourceSince(DriverProfile.DEFAULT_ID, source, sinceMillis)
+
+    @Query("SELECT endedAt FROM trips WHERE ownerId = :ownerId AND source = :source AND endedAt < :before ORDER BY endedAt DESC")
+    suspend fun sourceEndDates(ownerId: String, source: String, before: Long): List<Long>
+
+    /** Legacy default-owner overload. */
+    suspend fun sourceEndDates(source: String, before: Long): List<Long> =
+        sourceEndDates(DriverProfile.DEFAULT_ID, source, before)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM trips WHERE ownerId = :ownerId AND source = :source)")
+    suspend fun hasSource(ownerId: String, source: String): Boolean
+
+    /** Legacy default-owner overload. */
+    suspend fun hasSource(source: String): Boolean = hasSource(DriverProfile.DEFAULT_ID, source)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM trips WHERE id = :id AND ownerId = :ownerId)")
+    suspend fun containsTrip(id: String, ownerId: String): Boolean
+
+    /** Legacy default-owner overload. */
+    suspend fun containsTrip(id: String): Boolean = containsTrip(id, DriverProfile.DEFAULT_ID)
 
     @Query("SELECT EXISTS(SELECT 1 FROM trips WHERE id = :id)")
-    suspend fun containsTrip(id: String): Boolean
+    suspend fun containsAnyTrip(id: String): Boolean
 
+    /**
+     * Inserts a replay only when its id does not exist yet. Returns true when a new
+     * trip was inserted; false for a duplicate, leaving the existing feedback intact.
+     */
     @Transaction
-    suspend fun insertReplayIfAbsent(trip: TripEntity, events: List<EventEntity>, prompts: List<PromptEntity>) {
-        if (!containsTrip(trip.id)) {
-            insertFull(trip, emptyList(), emptyList(), emptyList(), events, prompts)
-        }
+    suspend fun insertReplayIfAbsent(trip: TripEntity, events: List<EventEntity>, prompts: List<PromptEntity>): Boolean {
+        // Trip ids are the primary key and replay ids embed the owner, so a global
+        // existence check also prevents one driver's import from replacing another's.
+        if (containsAnyTrip(trip.id)) return false
+        insertFull(trip, emptyList(), emptyList(), emptyList(), events, prompts)
+        return true
     }
 
     @Transaction
-    @Query("SELECT * FROM trips WHERE source = :source ORDER BY endedAt DESC")
-    suspend fun loadTripsBySource(source: String): List<TripWithDetails>
+    @Query("SELECT * FROM trips WHERE ownerId = :ownerId AND source = :source ORDER BY endedAt DESC")
+    suspend fun loadTripsBySource(ownerId: String, source: String): List<TripWithDetails>
 
-    @Query("SELECT * FROM trips ORDER BY endedAt DESC LIMIT :limit")
-    fun observeRecentTrips(limit: Int): Flow<List<TripEntity>>
+    /** Legacy default-owner overload. */
+    @Transaction
+    suspend fun loadTripsBySource(source: String): List<TripWithDetails> =
+        loadTripsBySource(DriverProfile.DEFAULT_ID, source)
 
-    @Query("SELECT * FROM trips WHERE id = :tripId")
-    fun observeTrip(tripId: String): Flow<TripEntity?>
+    @Query("SELECT * FROM trips WHERE ownerId = :ownerId ORDER BY endedAt DESC LIMIT :limit")
+    fun observeRecentTrips(ownerId: String, limit: Int): Flow<List<TripEntity>>
 
-    @Query("SELECT COUNT(*) FROM trips")
-    suspend fun countTrips(): Int
+    /** Legacy default-owner overload. */
+    fun observeRecentTrips(limit: Int): Flow<List<TripEntity>> =
+        observeRecentTrips(DriverProfile.DEFAULT_ID, limit)
 
-    @Query("SELECT COUNT(*) FROM trips WHERE source IN ('DEMO', 'PREVIEW')")
-    suspend fun countDemoTrips(): Int
+    @Query("SELECT * FROM trips WHERE ownerId = :ownerId ORDER BY endedAt DESC")
+    fun observeTrips(ownerId: String): Flow<List<TripEntity>>
 
-    @Query("DELETE FROM trips WHERE id = :tripId")
-    suspend fun deleteTrip(tripId: String)
+    @Query(
+        "SELECT DISTINCT events.tripId AS tripId, events.type AS type FROM events " +
+            "INNER JOIN trips ON trips.id = events.tripId WHERE trips.ownerId = :ownerId",
+    )
+    fun observeEventTypes(ownerId: String): Flow<List<TripEventType>>
 
-    @Query("DELETE FROM trips WHERE source IN ('DEMO', 'PREVIEW')")
-    suspend fun deleteDemoTrips()
+    @Query("SELECT * FROM trips WHERE id = :tripId AND ownerId = :ownerId")
+    fun observeTrip(tripId: String, ownerId: String): Flow<TripEntity?>
+
+    /** Legacy default-owner overload. */
+    fun observeTrip(tripId: String): Flow<TripEntity?> = observeTrip(tripId, DriverProfile.DEFAULT_ID)
+
+    @Query("SELECT COUNT(*) FROM trips WHERE ownerId = :ownerId")
+    suspend fun countTrips(ownerId: String): Int
+
+    /** Legacy default-owner overload. */
+    suspend fun countTrips(): Int = countTrips(DriverProfile.DEFAULT_ID)
+
+    @Query("SELECT COUNT(*) FROM trips WHERE ownerId = :ownerId AND videoPath IS NOT NULL AND videoPath != ''")
+    suspend fun countTripsWithVideo(ownerId: String): Int
+
+    @Query("SELECT COUNT(*) FROM trips WHERE ownerId = :ownerId AND source IN ('DEMO', 'PREVIEW')")
+    suspend fun countDemoTrips(ownerId: String): Int
+
+    /** Legacy default-owner overload. */
+    suspend fun countDemoTrips(): Int = countDemoTrips(DriverProfile.DEFAULT_ID)
+
+    @Query(
+        "SELECT COUNT(*) AS tripCount, COALESCE(SUM(distanceMeters), 0.0) AS distanceMeters, " +
+            "COALESCE(SUM(eventCount), 0) AS eventCount FROM trips " +
+            "WHERE ownerId = :ownerId AND source = 'REAL' AND endedAt >= :startMillis AND endedAt < :endMillis",
+    )
+    suspend fun todayAggregate(ownerId: String, startMillis: Long, endMillis: Long): TodayAggregate
+
+    @Query("DELETE FROM trips WHERE id = :tripId AND ownerId = :ownerId")
+    suspend fun deleteTrip(tripId: String, ownerId: String)
+
+    /** Legacy default-owner overload. */
+    suspend fun deleteTrip(tripId: String) = deleteTrip(tripId, DriverProfile.DEFAULT_ID)
+
+    @Query("DELETE FROM trips WHERE ownerId = :ownerId AND source IN ('DEMO', 'PREVIEW')")
+    suspend fun deleteDemoTrips(ownerId: String)
+
+    /** Legacy default-owner overload. */
+    suspend fun deleteDemoTrips() = deleteDemoTrips(DriverProfile.DEFAULT_ID)
+
+    @Query("DELETE FROM trips WHERE ownerId = :ownerId")
+    suspend fun deleteTripsForOwner(ownerId: String)
+
+    /** Alias kept alongside [deleteTripsForOwner] for callers using the explicit name. */
+    suspend fun deleteAllTripsForOwner(ownerId: String) = deleteTripsForOwner(ownerId)
 
     @Query("DELETE FROM trips")
     suspend fun deleteAllTrips()
@@ -155,14 +253,27 @@ interface WeeklyReportDao {
     @Upsert
     suspend fun upsert(report: WeeklyReportEntity)
 
-    @Query("SELECT * FROM weekly_reports ORDER BY weekStartEpochDay DESC LIMIT 1")
-    suspend fun latest(): WeeklyReportEntity?
+    @Query("SELECT * FROM weekly_reports WHERE ownerId = :ownerId ORDER BY weekStartEpochDay DESC LIMIT 1")
+    suspend fun latest(ownerId: String): WeeklyReportEntity?
 
-    @Query("SELECT * FROM weekly_reports WHERE weekStartEpochDay = :weekStart")
-    suspend fun byWeek(weekStart: Long): WeeklyReportEntity?
+    /** Legacy default-owner overload. */
+    suspend fun latest(): WeeklyReportEntity? = latest(DriverProfile.DEFAULT_ID)
 
-    @Query("SELECT * FROM weekly_reports ORDER BY weekStartEpochDay DESC LIMIT :limit")
-    fun observeRecent(limit: Int): Flow<List<WeeklyReportEntity>>
+    @Query("SELECT * FROM weekly_reports WHERE ownerId = :ownerId AND weekStartEpochDay = :weekStart")
+    suspend fun byWeek(ownerId: String, weekStart: Long): WeeklyReportEntity?
+
+    /** Legacy default-owner overload. */
+    suspend fun byWeek(weekStart: Long): WeeklyReportEntity? = byWeek(DriverProfile.DEFAULT_ID, weekStart)
+
+    @Query("SELECT * FROM weekly_reports WHERE ownerId = :ownerId ORDER BY weekStartEpochDay DESC LIMIT :limit")
+    fun observeRecent(ownerId: String, limit: Int): Flow<List<WeeklyReportEntity>>
+
+    /** Legacy default-owner overload. */
+    fun observeRecent(limit: Int): Flow<List<WeeklyReportEntity>> =
+        observeRecent(DriverProfile.DEFAULT_ID, limit)
+
+    @Query("DELETE FROM weekly_reports WHERE ownerId = :ownerId")
+    suspend fun clearAllForOwner(ownerId: String)
 
     @Query("DELETE FROM weekly_reports")
     suspend fun clearAll()
@@ -173,9 +284,37 @@ interface FocusHabitDao {
     @Upsert
     suspend fun upsert(focus: FocusHabitEntity)
 
-    @Query("SELECT * FROM focus_habit WHERE id = 1")
-    suspend fun current(): FocusHabitEntity?
+    @Query("SELECT * FROM focus_habit WHERE ownerId = :ownerId")
+    suspend fun current(ownerId: String): FocusHabitEntity?
 
+    /** Legacy default-owner overload. */
+    suspend fun current(): FocusHabitEntity? = current(DriverProfile.DEFAULT_ID)
+
+    @Query("DELETE FROM focus_habit WHERE ownerId = :ownerId")
+    suspend fun clear(ownerId: String)
+
+    /** Legacy global clear. */
     @Query("DELETE FROM focus_habit")
     suspend fun clear()
+}
+
+@Dao
+interface DriverDao {
+    @Upsert
+    suspend fun upsert(profile: DriverProfileEntity)
+
+    @Query("SELECT * FROM driver_profiles ORDER BY createdAt ASC, id ASC")
+    fun observeProfiles(): Flow<List<DriverProfileEntity>>
+
+    @Query("SELECT * FROM driver_profiles ORDER BY createdAt ASC, id ASC")
+    suspend fun loadProfiles(): List<DriverProfileEntity>
+
+    @Query("SELECT * FROM driver_profiles WHERE id = :id")
+    suspend fun load(id: String): DriverProfileEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM driver_profiles WHERE id = :id)")
+    suspend fun exists(id: String): Boolean
+
+    @Query("DELETE FROM driver_profiles WHERE id = :id")
+    suspend fun delete(id: String)
 }

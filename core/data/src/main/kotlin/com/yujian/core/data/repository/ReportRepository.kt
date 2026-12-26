@@ -4,6 +4,7 @@ import com.yujian.core.data.db.Mappers.toDomain
 import com.yujian.core.data.db.Mappers.toEntity
 import com.yujian.core.data.db.TripDao
 import com.yujian.core.data.db.WeeklyReportDao
+import com.yujian.core.domain.model.DriverProfile
 import com.yujian.core.domain.model.WeeklyReport
 import com.yujian.core.domain.model.TripSource
 import com.yujian.core.domain.report.WeeklyReportGenerator
@@ -25,6 +26,7 @@ class ReportRepository(
         nowMillis: Long = System.currentTimeMillis(),
         source: TripSource = TripSource.REAL,
         persist: Boolean = true,
+        ownerId: String = DriverProfile.DEFAULT_ID,
     ): WeeklyReport {
         require(source == TripSource.REAL || source == TripSource.DEMO)
         val weekStart = generator.weekStartEpochDay(nowMillis)
@@ -33,12 +35,17 @@ class ReportRepository(
         val previousStart = weekStart - 7
         val previousStartMillis = LocalDate.ofEpochDay(previousStart).atStartOfDay(zoneId).toInstant().toEpochMilli()
 
-        val details = tripDao.loadSourceSince(source.name, previousStartMillis)
+        val details = tripDao.loadSourceSince(ownerId, source.name, previousStartMillis)
         val currentDetails = details.filter { it.trip.endedAt in weekStartMillis until weekEndMillis && it.trip.endedAt <= nowMillis }
         val currentTrips = currentDetails.map { it.toDomain() }
         val previousTrips = details.filter { it.trip.endedAt < weekStartMillis }.map { it.toDomain() }
         val prompts = currentDetails.flatMap { trip -> trip.prompts.map { it.toDomain() } }
-        val portfolio = habitRepository.loadPortfolio(nowMillis, source = source, persistFocus = persist)
+        val portfolio = habitRepository.loadPortfolio(
+            nowMillis,
+            source = source,
+            persistFocus = persist,
+            ownerId = ownerId,
+        )
         val report = generator.generate(
             WeeklyReportInput(
                 weekStartEpochDay = weekStart,
@@ -49,26 +56,34 @@ class ReportRepository(
                 prompts = prompts,
             ),
         )
-        if (persist && source == TripSource.REAL) reportDao.upsert(report.toEntity())
+        if (persist && source == TripSource.REAL) reportDao.upsert(report.toEntity(ownerId))
         return report
     }
 
-    suspend fun history(source: TripSource, now: Long): List<WeeklyReport> {
+    suspend fun history(
+        source: TripSource,
+        now: Long,
+        ownerId: String = DriverProfile.DEFAULT_ID,
+    ): List<WeeklyReport> {
         val beginning = LocalDate.ofEpochDay(generator.weekStartEpochDay(now))
             .atStartOfDay(zoneId).toInstant().toEpochMilli()
-        return tripDao.sourceEndDates(source.name, beginning).asSequence()
+        return tripDao.sourceEndDates(ownerId, source.name, beginning).asSequence()
             .map { generator.weekStartEpochDay(it) }.distinct().take(7).toList()
             .map { day ->
                 val end = LocalDate.ofEpochDay(day + 7).atStartOfDay(zoneId).toInstant().toEpochMilli()
-                generate(end - 1, source, persist = false)
+                generate(end - 1, source, persist = false, ownerId = ownerId)
             }
     }
 
-    suspend fun publicReplaySummary(now: Long = System.currentTimeMillis()): ReplaySummary {
+    suspend fun publicReplaySummary(
+        now: Long = System.currentTimeMillis(),
+        ownerId: String = DriverProfile.DEFAULT_ID,
+    ): ReplaySummary {
         val week = generator.weekStartEpochDay(now)
         fun at(day: Long) = LocalDate.ofEpochDay(day).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val start = at(week)
-        val trips = tripDao.loadSourceSince(TripSource.PUBLIC_REPLAY.name, at(week - 7)).map { it.toDomain() }
+        val trips = tripDao.loadSourceSince(ownerId, TripSource.PUBLIC_REPLAY.name, at(week - 7))
+            .map { it.toDomain() }
         val current = trips.filter { it.endedAtMillis in start..now }
         val prior = trips.filter { it.endedAtMillis < start }
         val events = current.flatMap { it.events }
@@ -91,15 +106,23 @@ class ReportRepository(
         )
     }
 
-    suspend fun latest(): WeeklyReport? = reportDao.latest()?.toDomain()
+    suspend fun latest(ownerId: String = DriverProfile.DEFAULT_ID): WeeklyReport? =
+        reportDao.latest(ownerId)?.toDomain()
 
-    suspend fun byWeek(weekStartEpochDay: Long): WeeklyReport? =
-        reportDao.byWeek(weekStartEpochDay)?.toDomain()
+    suspend fun byWeek(
+        weekStartEpochDay: Long,
+        ownerId: String = DriverProfile.DEFAULT_ID,
+    ): WeeklyReport? = reportDao.byWeek(ownerId, weekStartEpochDay)?.toDomain()
 
-    fun observeRecent(limit: Int = 8): Flow<List<WeeklyReport>> =
-        reportDao.observeRecent(limit).map { reports -> reports.map { it.toDomain() } }
+    fun observeRecent(
+        limit: Int = 8,
+        ownerId: String = DriverProfile.DEFAULT_ID,
+    ): Flow<List<WeeklyReport>> =
+        reportDao.observeRecent(ownerId, limit).map { reports -> reports.map { it.toDomain() } }
 
     suspend fun clearAll() = reportDao.clearAll()
+
+    suspend fun clearAllForOwner(ownerId: String) = reportDao.clearAllForOwner(ownerId)
 }
 
 data class ReplaySummary(
