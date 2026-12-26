@@ -21,6 +21,10 @@ class TripCoordinator(
             store.message.value = "已经有一段行程在记录中。"
             return false
         }
+        if (settings.activeDriverId.isBlank()) {
+            store.message.value = "请先创建驾驶员档案"
+            return false
+        }
         if (!hasLocationPermission() && !hasCameraPermission()) {
             store.message.value = "至少需要定位或相机权限才能记录行程。"
             return false
@@ -33,6 +37,7 @@ class TripCoordinator(
             putExtra(TripRecorderService.EXTRA_VIDEO, settings.videoEnabled)
             putExtra(TripRecorderService.EXTRA_ECONOMY, settings.economyMode)
             putExtra(TripRecorderService.EXTRA_BAIDU, settings.baiduEnabled)
+            putExtra(TripRecorderService.EXTRA_OWNER_ID, settings.activeDriverId)
         }
         return runCatching {
             startForegroundService(context, intent)

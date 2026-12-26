@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -15,10 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.yujian.core.domain.model.DrivingEvent
 import com.yujian.core.domain.model.PromptAction
 import com.yujian.core.domain.model.PromptRecord
+import com.yujian.core.domain.model.RoadScene
 import com.yujian.core.domain.replay.ReplayEvidence
 import com.yujian.drive.ui.theme.LocalYujianPalette
 import java.util.Base64
@@ -45,9 +49,28 @@ internal fun ReplayEventEvidence(event: DrivingEvent, replay: ReplayEvidence, pr
             else null
         }.getOrNull()
     }
-    image?.let { Image(it, "道路回放证据", Modifier.fillMaxWidth().padding(bottom = 8.dp)) }
-    Text("第 ${replay.frame} 帧 · 前车 ${replay.trackId ?: "未知"}" +
-        (replay.laneId?.let { " · 车道 $it" } ?: ""), color = palette.textPrimary)
+    if (image != null) {
+        Image(
+            image,
+            "道路回放证据",
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+        )
+    } else {
+        Text(
+            text = "证据画面不可用",
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.negative,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    }
+    Text(
+        "第 ${replay.frame} 帧 · 前车 ${replay.trackId ?: "未知"}" +
+            (replay.laneId?.let { " · 车道 $it" } ?: ""),
+        color = palette.textPrimary,
+        modifier = Modifier.semantics { heading() },
+    )
     Text("片段 %.1f–%.1f 秒 · 持续 %.1f 秒".format(
         (event.startMillis - tripStart) / 1_000.0, (event.endMillis - tripStart) / 1_000.0, event.durationSeconds),
         color = palette.textPrimary)
@@ -55,13 +78,14 @@ internal fun ReplayEventEvidence(event: DrivingEvent, replay: ReplayEvidence, pr
     val gap = event.evidence.distanceMeters?.let { "%.2f 米".format(it) } ?: "未知"
     val headway = event.evidence.timeHeadwaySeconds?.let { "%.2f 秒".format(it) } ?: "无法判断"
     Text("车速 $speed · 净间距 $gap · 车头时距 $headway", color = palette.textPrimary)
+    event.scene.takeIf { it != RoadScene.UNKNOWN }?.let {
+        Text("场景 ${it.labelZh}", color = palette.textSecondary)
+    }
     replay.depthMeters?.let { Text("相机纵深 %.2f 米".format(it), color = palette.textSecondary) }
     prompt?.let {
         Text("第 %.1f 秒 · %s（离线回放）".format((it.decidedAtMillis - tripStart) / 1000.0, it.action.replayLabel),
             color = palette.accent)
-        Text(it.reason, color = palette.textSecondary)
     }
-    Text(event.explanation?.whatHappened.orEmpty(), color = palette.textSecondary)
     Text("${replay.evidenceSource} · ${replay.model}", color = palette.textSecondary)
 }
 
@@ -70,7 +94,7 @@ internal fun RoadCaseButton() {
     var opened by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val links = LocalUriHandler.current
-    TextButton(onClick = { opened = true }) { Text("我已停车，查看法规和案例") }
+    TextButton(onClick = { opened = true }) { Text("查看法规和案例") }
     if (opened) {
         val cases = remember(context) {
             runCatching {
@@ -85,10 +109,8 @@ internal fun RoadCaseButton() {
             text = {
                 LazyColumn(Modifier.heightIn(max = 440.dp)) {
                     item {
-                        Text("事件使用研究规则。法规条文和案例可在停车后查阅。")
                         TextButton(onClick = { runCatching { links.openUri(TRAFFIC_LAW) } }) { Text("道路交通安全法第 43 条") }
                         TextButton(onClick = { runCatching { links.openUri(TRAFFIC_REGULATIONS) } }) { Text("实施条例第 80、85 条") }
-                        Text("公开案例候选 · 待团队复核")
                     }
                     items(cases, key = { it.getString("id") }) { case ->
                         Text(case.getString("title"), Modifier.padding(top = 12.dp))

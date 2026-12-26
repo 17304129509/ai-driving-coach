@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import com.yujian.core.data.settings.AppSettings
 import com.yujian.core.domain.model.AttitudeSample
+import com.yujian.core.domain.model.DriverProfile
 import com.yujian.core.domain.model.LocationSample
 import com.yujian.core.domain.model.NavigationContext
 import com.yujian.core.domain.model.PromptChannel
@@ -79,6 +80,8 @@ class TripRecorderService : LifecycleService() {
     private var lastPrompt: PromptRecord? = null
     private var videoPath: String? = null
     private var sessionSettings: LiveSessionSettings? = null
+    @Volatile
+    private var recordingOwnerId: String = DriverProfile.DEFAULT_ID
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -97,6 +100,9 @@ class TripRecorderService : LifecycleService() {
 
     private fun startRecording(intent: Intent) {
         if (recording) return
+        recordingOwnerId = intent.getStringExtra(EXTRA_OWNER_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?: DriverProfile.DEFAULT_ID
         val settings = AppSettings(
             quietMode = runCatching {
                 QuietMode.valueOf(intent.getStringExtra(EXTRA_QUIET_MODE) ?: QuietMode.BALANCED.name)
@@ -218,7 +224,7 @@ class TripRecorderService : LifecycleService() {
 
         saveScope.launch {
             val saved = runCatching {
-                container.tripRepository.saveTrip(analysis.trip, analysis.prompts)
+                container.tripRepository.saveTrip(analysis.trip, analysis.prompts, recordingOwnerId)
                 true
             }.getOrDefault(false)
             withContext(Dispatchers.Main) {
@@ -420,6 +426,7 @@ class TripRecorderService : LifecycleService() {
         const val EXTRA_VIDEO = "video"
         const val EXTRA_ECONOMY = "economy"
         const val EXTRA_BAIDU = "baidu"
+        const val EXTRA_OWNER_ID = "owner_id"
         const val EXTRA_TRIP_ID = "trip_id"
 
         private const val CHANNEL_RECORDING = "trip_recording"

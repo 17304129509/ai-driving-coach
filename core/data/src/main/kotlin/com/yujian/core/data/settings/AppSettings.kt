@@ -1,5 +1,6 @@
 package com.yujian.core.data.settings
 
+import com.yujian.core.domain.model.DriverProfile
 import com.yujian.core.domain.model.QuietMode
 
 data class AppSettings(
@@ -13,4 +14,8 @@ data class AppSettings(
     val showDemoData: Boolean = true,
     val demoSeeded: Boolean = false,
     val baiduEnabled: Boolean = true,
+    val activeDriverId: String = DriverProfile.DEFAULT_ID,
+    val reportPeriodDays: Int = 7,
+    val aiSummaryEnabled: Boolean = false,
+    val aiExplanationEnabled: Boolean = false,
 )

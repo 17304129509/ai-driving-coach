@@ -1,0 +1,14 @@
+== final copy scan 2026-12-26 00:31:47 ==
+-- old phrases in app and domain --
+(none)
+-- old legacy source labels in app --
+(none)
+-- target phrases --
+今天开得怎么样: 1
+安静模式 · 只提示高风险: 1
+完成 3 次行程后，这里会生成习惯分布: 1
+本期暂无数据，完成一次行程后开始统计: 1
+账号与偏好: 1
+本次未采集前车画面: 1
+无法判断: 4
+预览，不计入统计: 3

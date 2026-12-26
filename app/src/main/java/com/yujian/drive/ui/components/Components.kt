@@ -176,7 +176,6 @@ fun Pill(
 fun SectionTitle(
     title: String,
     modifier: Modifier = Modifier,
-    subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalYujianPalette.current
@@ -184,21 +183,12 @@ fun SectionTitle(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall,
-                color = palette.textPrimary,
-            )
-            if (subtitle != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
-            }
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            color = palette.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
         trailing?.invoke()
     }
 }
@@ -264,7 +254,7 @@ fun ConfidenceMeter(
 @Composable
 fun EmptyState(
     title: String,
-    body: String,
+    body: String? = null,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     action: (@Composable () -> Unit)? = null,
@@ -294,14 +284,16 @@ fun EmptyState(
             color = palette.textPrimary,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.textSecondary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 24.dp),
-        )
+        body?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+        }
         action?.let {
             Spacer(Modifier.height(20.dp))
             it()
@@ -333,7 +325,7 @@ fun NoticeBanner(
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = palette.textPrimary,
             modifier = Modifier.weight(1f),
         )

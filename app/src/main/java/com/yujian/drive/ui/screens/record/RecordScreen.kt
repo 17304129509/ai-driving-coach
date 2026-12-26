@@ -33,13 +33,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.StopCircle
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -61,11 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,7 +71,6 @@ import com.yujian.core.domain.model.EventType
 import com.yujian.core.domain.model.PromptChannel
 import com.yujian.core.domain.model.PromptRecord
 import com.yujian.core.domain.model.TimingLevel
-import com.yujian.drive.BuildConfig
 import com.yujian.drive.data.AppContainer
 import com.yujian.drive.session.SessionPhase
 import com.yujian.drive.ui.components.BrandMark
@@ -86,7 +81,6 @@ import com.yujian.drive.ui.components.RouteCanvas
 import com.yujian.drive.ui.components.SceneChip
 import com.yujian.drive.ui.formatDistanceMeters
 import com.yujian.drive.ui.formatElapsed
-import com.yujian.drive.ui.formatRate
 import com.yujian.drive.ui.formatSpeedKph
 import com.yujian.drive.ui.theme.LocalYujianPalette
 import com.yujian.drive.ui.theme.YujianTheme
@@ -174,7 +168,7 @@ fun RecordScreen(
                         CheckCircleIcon()
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = "正在保存行程与事件卡…",
+                            text = "正在保存…",
                             style = MaterialTheme.typography.titleLarge,
                             color = darkPalette.textPrimary,
                         )
@@ -190,10 +184,7 @@ fun RecordScreen(
             onDismissRequest = { showStopDialog = false },
             title = { Text(if (isDemo) "结束模拟行程？" else "结束并保存这段行程？") },
             text = {
-                Text(
-                    if (isDemo) "已经产生的行程会被保存，并生成事件卡。"
-                    else "停车后再操作。驭见不会替你控制车辆；结束只停止记录，不会删除任何数据。",
-                )
+                Text(if (isDemo) "保存这次模拟行程。" else "请停车后再操作。")
             },
             confirmButton = {
                 TextButton(
@@ -261,27 +252,6 @@ private fun RecordingContent(
                     text = formatElapsed(snapshot?.elapsedSeconds ?: 0.0),
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.textSecondary,
-                )
-                if (state.isDemo) {
-                    Spacer(Modifier.width(8.dp))
-                    Pill(
-                        text = "6× 回放",
-                        color = palette.accent,
-                        background = palette.accentSoft,
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                Pill(
-                    text = if (!state.isDemo && state.settings.baiduEnabled &&
-                        BuildConfig.BAIDU_AK.isNotBlank()
-                    ) {
-                        "端侧 + 百度定位"
-                    } else {
-                        "端侧分析"
-                    },
-                    color = palette.positive,
-                    background = palette.positiveSoft,
-                    icon = Icons.Rounded.CameraAlt,
                 )
             }
 
@@ -358,13 +328,6 @@ private fun RecordingContent(
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.textSecondary,
                         )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = if (state.isDemo) "正在观察车距与场景 · 默认安静"
-                            else "设备测距待标定 · 当前不判定跟车距离",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textTertiary,
-                        )
                     }
                 }
             } else {
@@ -382,20 +345,6 @@ private fun RecordingContent(
                     events = snapshot?.events.orEmpty(),
                     modifier = Modifier.fillMaxSize(),
                 )
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Timer, null, tint = palette.textSecondary, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "轨迹 · 本次行程",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary,
-                    )
-                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -403,15 +352,6 @@ private fun RecordingContent(
                 enabled = state.phase == SessionPhase.RECORDING,
                 isDemo = state.isDemo,
                 onStop = onRequestStop,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = if (state.isDemo) "行车中请勿操作屏幕 · 语音与震动会自己出现"
-                else "请停车后再操作屏幕或结束记录",
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.textTertiary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -442,22 +382,10 @@ private fun ActiveRiskCard(risk: ActiveRisk) {
             Spacer(Modifier.weight(1f))
             Text(
                 text = "持续 ${risk.durationSeconds.toInt()} 秒",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = palette.textSecondary,
             )
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = when (risk.type) {
-                EventType.TAILGATING ->
-                    "当前车距约 ${formatRate(risk.currentValue)} 秒 · 风险仍在"
-                EventType.LANE_DEPARTURE ->
-                    "偏离车道中心，注意回正"
-                else -> "保持注意力，先处理前面的路"
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.textPrimary,
-        )
     }
 }
 
@@ -485,24 +413,12 @@ private fun PromptCard(prompt: PromptRecord) {
             Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = if (isVoice) "驭见说" else "轻震提醒",
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = prompt.message ?: "松一点油，留两秒。",
-                style = MaterialTheme.typography.titleLarge,
-                color = palette.textPrimary,
-            )
-            Text(
-                text = prompt.level.labelZh,
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.textTertiary,
-            )
-        }
+        Text(
+            text = prompt.message ?: "松一点油，留两秒。",
+            style = MaterialTheme.typography.titleLarge,
+            color = palette.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
         Icon(Icons.Rounded.Close, null, tint = palette.textTertiary, modifier = Modifier.size(16.dp))
     }
 }
@@ -580,13 +496,6 @@ private fun IdleRecordState(onBack: () -> Unit) {
                 "没有正在记录的行程",
                 style = MaterialTheme.typography.headlineSmall,
                 color = palette.textPrimary,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "从首页选择一段真实行程，或先跑一段模拟回放。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textSecondary,
-                textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(22.dp))
             TextButton(onClick = onBack) {
