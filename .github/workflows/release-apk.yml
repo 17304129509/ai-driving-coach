@@ -174,6 +174,10 @@ jobs:
             fi
           fi
 
+          for apk in release-dist/*.apk; do
+            python3 tools/build_apk_delta_index.py "$apk" "${apk}.delta.json"
+          done
+
           (cd release-dist && sha256sum *.apk > SHA256SUMS.txt)
           cat release-dist/SHA256SUMS.txt
 
@@ -205,6 +209,7 @@ jobs:
           generate_release_notes: true
           files: |
             release-dist/*.apk
+            release-dist/*.delta.json
             release-dist/SHA256SUMS.txt
 
       - name: Cleanup sensitive temp files
