@@ -27,9 +27,19 @@ class AppUpdateManagerTest {
               "browser_download_url": "https://example.com/yujian-v0.0.5-debug.apk"
             },
             {
+              "name": "yujian-v0.0.5-debug.apk.delta.json",
+              "size": 6200,
+              "browser_download_url": "https://example.com/yujian-v0.0.5-debug.apk.delta.json"
+            },
+            {
               "name": "yujian-v0.0.5-release-signed.apk",
               "size": 52000000,
               "browser_download_url": "https://example.com/yujian-v0.0.5-release-signed.apk"
+            },
+            {
+              "name": "yujian-v0.0.5-release-signed.apk.delta.json",
+              "size": 5200,
+              "browser_download_url": "https://example.com/yujian-v0.0.5-release-signed.apk.delta.json"
             }
           ]
         }
@@ -41,11 +51,13 @@ class AppUpdateManagerTest {
         assertNotNull(relParsed)
         assertEquals("yujian-v0.0.5-release-signed.apk", relParsed!!.info.apkName)
         assertTrue(relParsed.info.isSignedReleaseApk)
+        assertEquals("https://example.com/yujian-v0.0.5-release-signed.apk.delta.json", relParsed.info.deltaIndexUrl)
         assertEquals("https://example.com/SHA256SUMS.txt", relParsed.checksumUrl)
 
         val dbgParsed = AppUpdateManager.parseReleaseJson(sampleReleaseJson, isDebugBuild = true)
         assertNotNull(dbgParsed)
         assertEquals("yujian-v0.0.5-debug.apk", dbgParsed!!.info.apkName)
+        assertEquals("https://example.com/yujian-v0.0.5-debug.apk.delta.json", dbgParsed.info.deltaIndexUrl)
         assertFalse(dbgParsed.info.isSignedReleaseApk)
     }
 

@@ -40,7 +40,14 @@ private sealed interface UpdateUiState {
     data class UpToDate(val currentVersion: String, val latestTag: String) : UpdateUiState
     data class Available(val release: AppReleaseInfo) : UpdateUiState
     data class Downloading(val release: AppReleaseInfo, val progress: DownloadProgress) : UpdateUiState
-    data class Ready(val release: AppReleaseInfo, val apkFile: File, val sha256Verified: Boolean) : UpdateUiState
+    data class Ready(
+        val release: AppReleaseInfo,
+        val apkFile: File,
+        val sha256Verified: Boolean,
+        val usedDelta: Boolean,
+        val downloadedBytes: Long,
+        val reusedBytes: Long,
+    ) : UpdateUiState
     data class Error(val message: String, val release: AppReleaseInfo? = null) : UpdateUiState
 }
 
@@ -58,7 +65,7 @@ fun AppUpdateDialog(
         uiState = UpdateUiState.Checking
         needInstallPermHint = false
         scope.launch {
-            val res = withContext(Dispatchers.IO) { AppUpdateManager.checkLatestRelease() }
+            val res = withContext(Dispatchers.IO) { AppUpdateManager.checkLatestRelease(context = context) }
             uiState = when (res) {
                 is UpdateCheckResult.UpdateAvailable -> UpdateUiState.Available(res.release)
                 is UpdateCheckResult.UpToDate -> UpdateUiState.UpToDate(res.currentVersion, res.latestTag)
@@ -69,7 +76,20 @@ fun AppUpdateDialog(
 
     fun triggerDownload(release: AppReleaseInfo) {
         needInstallPermHint = false
-        uiState = UpdateUiState.Downloading(release, DownloadProgress(0L, release.apkSizeBytes))
+        val plan = release.deltaPlan
+        val initProgress = if (plan != null && plan.worthUsingDelta) {
+            DownloadProgress(
+                downloadedBytes = 0L,
+                totalBytes = plan.downloadBytes,
+                isDelta = true,
+                reusedBytes = plan.reusedBytes,
+                totalChunks = plan.rangeOps.size,
+                stageLabel = "正在复用本机相同二进制块…",
+            )
+        } else {
+            DownloadProgress(0L, release.apkSizeBytes)
+        }
+        uiState = UpdateUiState.Downloading(release, initProgress)
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 AppUpdateManager.downloadApk(context, release) { progress ->
@@ -82,7 +102,14 @@ fun AppUpdateDialog(
             }
             when (res) {
                 is DownloadResult.ReadyToInstall -> {
-                    uiState = UpdateUiState.Ready(release, res.apkFile, res.sha256Verified)
+                    uiState = UpdateUiState.Ready(
+                        release = release,
+                        apkFile = res.apkFile,
+                        sha256Verified = res.sha256Verified,
+                        usedDelta = res.usedDelta,
+                        downloadedBytes = res.downloadedBytes,
+                        reusedBytes = res.reusedBytes,
+                    )
                     if (AppUpdateManager.canRequestPackageInstalls(context)) {
                         AppUpdateManager.launchApkInstaller(context, res.apkFile)
                     } else {
@@ -137,14 +164,23 @@ fun AppUpdateDialog(
                         } else {
                             "未知大小"
                         }
+                        val plan = s.release.deltaPlan?.takeIf { it.worthUsingDelta }
                         Text(
-                            text = "发现新版本：${s.release.tagName}（$sizeText）",
+                            text = "发现新版本：${s.release.tagName}（完整包 $sizeText）",
                             style = MaterialTheme.typography.titleSmall,
                             color = palette.accent,
                             fontWeight = FontWeight.SemiBold,
                         )
+                        if (plan != null) {
+                            Text(
+                                text = "二进制增量更新可用：本地已复用 ${TripVideoHelper.formatFileSize(plan.reusedBytes)}（省 ${plan.savedPercent}%），本次仅需下载 ${TripVideoHelper.formatFileSize(plan.downloadBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.positive,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                         Text(
-                            text = "匹配安装包：${s.release.apkName}（支持断点续传 + SHA-256 校验 + 保留本地数据覆盖安装）",
+                            text = "匹配安装包：${s.release.apkName}（SHA-256 校验 + 保留本地数据覆盖安装）",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textSecondary,
                         )
@@ -165,11 +201,24 @@ fun AppUpdateDialog(
                         } else {
                             "计算中"
                         }
+                        val titleLine = if (s.progress.isDelta) {
+                            val stage = s.progress.stageLabel ?: "二进制增量下载中"
+                            "$stage：$dlText / $totText"
+                        } else {
+                            (if (s.progress.resumed) "断点续传中：" else "正在下载：") + "$dlText / $totText"
+                        }
                         Text(
-                            text = (if (s.progress.resumed) "断点续传中：" else "正在下载：") + "$dlText / $totText",
+                            text = titleLine,
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary,
                         )
+                        if (s.progress.isDelta && s.progress.reusedBytes > 0L) {
+                            Text(
+                                text = "已从当前已安装 APK 复用 ${TripVideoHelper.formatFileSize(s.progress.reusedBytes)} 相同二进制数据，仅拉取差异块。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.positive,
+                            )
+                        }
                         if (frac != null) {
                             LinearProgressIndicator(
                                 progress = { frac },
@@ -183,15 +232,20 @@ fun AppUpdateDialog(
                             )
                         }
                         Text(
-                            text = "下载完成后会自动校验 SHA-256 并调起系统覆盖安装。",
+                            text = "完成后会自动校验整包 SHA-256 并调起系统覆盖安装。",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textSecondary,
                         )
                     }
                     is UpdateUiState.Ready -> {
+                        val deltaTag = if (s.usedDelta && s.reusedBytes > 0L) {
+                            "二进制增量合成 · 节省 ${TripVideoHelper.formatFileSize(s.reusedBytes)} · "
+                        } else {
+                            ""
+                        }
                         Text(
-                            text = "已就绪：${s.release.tagName}" +
-                                if (s.sha256Verified) "（SHA-256 校验通过）" else "",
+                            text = "已就绪：${s.release.tagName}（$deltaTag" +
+                                (if (s.sha256Verified) "SHA-256 校验通过）" else "已下载）"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.positive,
                             fontWeight = FontWeight.Medium,
@@ -223,8 +277,14 @@ fun AppUpdateDialog(
         confirmButton = {
             when (val s = uiState) {
                 is UpdateUiState.Available -> {
+                    val plan = s.release.deltaPlan?.takeIf { it.worthUsingDelta }
+                    val btnLabel = if (plan != null) {
+                        "增量更新（${TripVideoHelper.formatFileSize(plan.downloadBytes)}）"
+                    } else {
+                        "下载并更新"
+                    }
                     TextButton(onClick = { triggerDownload(s.release) }) {
-                        Text("下载并更新", color = palette.accent)
+                        Text(btnLabel, color = palette.accent)
                     }
                 }
                 is UpdateUiState.Ready -> {

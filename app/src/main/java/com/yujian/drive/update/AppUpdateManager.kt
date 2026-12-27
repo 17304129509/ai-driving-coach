@@ -33,6 +33,8 @@ data class AppReleaseInfo(
     val apkSizeBytes: Long,
     val expectedSha256: String?,
     val isSignedReleaseApk: Boolean,
+    val deltaIndexUrl: String? = null,
+    val deltaPlan: ApkDeltaPlan? = null,
 )
 
 sealed interface UpdateCheckResult {
@@ -45,13 +47,24 @@ data class DownloadProgress(
     val downloadedBytes: Long,
     val totalBytes: Long,
     val resumed: Boolean = false,
+    val isDelta: Boolean = false,
+    val reusedBytes: Long = 0L,
+    val completedChunks: Int = 0,
+    val totalChunks: Int = 0,
+    val stageLabel: String? = null,
 ) {
     val fraction: Float?
         get() = if (totalBytes > 0L) (downloadedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else null
 }
 
 sealed interface DownloadResult {
-    data class ReadyToInstall(val apkFile: File, val sha256Verified: Boolean) : DownloadResult
+    data class ReadyToInstall(
+        val apkFile: File,
+        val sha256Verified: Boolean,
+        val usedDelta: Boolean = false,
+        val downloadedBytes: Long = apkFile.length(),
+        val reusedBytes: Long = 0L,
+    ) : DownloadResult
     data class Failed(val reason: String) : DownloadResult
 }
 
@@ -66,6 +79,7 @@ object AppUpdateManager {
     fun currentDisplayVersion(): String = BuildConfig.VERSION_NAME
 
     fun checkLatestRelease(
+        context: Context? = null,
         currentVersionName: String = BuildConfig.VERSION_NAME,
         isDebugBuild: Boolean = BuildConfig.DEBUG,
         apiUrl: String = LATEST_RELEASE_API,
@@ -79,21 +93,51 @@ object AppUpdateManager {
                 runCatching { httpGetText(url) }.getOrNull()
                     ?.let { body -> parseSha256ForFile(body, parsed.info.apkName) }
             }
-            val release = parsed.info.copy(expectedSha256 = sha256)
-            if (isRemoteNewer(currentVersionName, release.versionName)) {
-                UpdateCheckResult.UpdateAvailable(release)
-            } else {
-                UpdateCheckResult.UpToDate(currentVersion = currentVersionName, latestTag = release.tagName)
+            var release = parsed.info.copy(expectedSha256 = sha256)
+            if (!isRemoteNewer(currentVersionName, release.versionName)) {
+                return UpdateCheckResult.UpToDate(currentVersion = currentVersionName, latestTag = release.tagName)
             }
+
+            // If this release published a binary span index (`<apk>.delta.json`), compare it
+            // against our installed APK right away so the user sees exact incremental savings.
+            val deltaUrl = release.deltaIndexUrl
+            val installedApk = context?.applicationInfo?.sourceDir
+                ?.takeIf { it.isNotBlank() }
+                ?.let(::File)
+                ?.takeIf { it.exists() && it.canRead() }
+            if (deltaUrl != null && installedApk != null) {
+                val plan = runCatching {
+                    val deltaText = httpGetText(deltaUrl)
+                    val remoteIndex = ApkDeltaIndex.fromJsonString(deltaText) ?: return@runCatching null
+                    if (release.expectedSha256 != null &&
+                        !remoteIndex.apkSha256.equals(release.expectedSha256, ignoreCase = true)
+                    ) {
+                        return@runCatching null
+                    }
+                    ApkDeltaPlanner.planAgainstInstalledApk(installedApk, remoteIndex)
+                        .takeIf { it.worthUsingDelta }
+                }.getOrNull()
+                if (plan != null) {
+                    release = release.copy(
+                        expectedSha256 = release.expectedSha256 ?: plan.targetSha256,
+                        deltaPlan = plan,
+                    )
+                }
+            }
+            UpdateCheckResult.UpdateAvailable(release)
         } catch (error: Exception) {
             UpdateCheckResult.Failed(error.message?.takeIf { it.isNotBlank() } ?: "连接 GitHub 失败，请检查网络")
         }
     }
 
     /**
-     * Downloads the release APK into app-private `updates/` storage using HTTP `Range` resume when
-     * supported by the CDN, then validates its SHA-256 digest (if published in `SHA256SUMS.txt`)
-     * before returning [DownloadResult.ReadyToInstall].
+     * Downloads the release APK into app-private `updates/` storage.
+     *
+     * When a viable binary delta plan ([AppReleaseInfo.deltaPlan]) is present, copies unchanged
+     * binary spans directly from `context.applicationInfo.sourceDir` and fetches only the missing
+     * byte ranges via HTTP `Range` requests, then verifies the full-file SHA-256. If delta
+     * assembly fails for any reason (e.g. CDN ignores Range or OEM altered base.apk), falls back
+     * transparently to full resumable APK download.
      */
     fun downloadApk(
         context: Context,
@@ -104,7 +148,10 @@ object AppUpdateManager {
         dir.mkdirs()
         // Clean up older cached APKs for other versions to avoid wasting storage.
         dir.listFiles()?.forEach { existing ->
-            if (existing.name != release.apkName && existing.name != "${release.apkName}.part") {
+            if (existing.name != release.apkName &&
+                existing.name != "${release.apkName}.part" &&
+                existing.name != "${release.apkName}.delta.tmp"
+            ) {
                 runCatching { existing.delete() }
             }
         }
@@ -120,6 +167,137 @@ object AppUpdateManager {
             runCatching { finalFile.delete() }
         }
 
+        // Try true binary delta update first when planned & installed base.apk is readable.
+        val plan = release.deltaPlan
+        val installedApk = context.applicationInfo.sourceDir
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?.takeIf { it.exists() && it.canRead() }
+        if (plan != null && plan.worthUsingDelta && installedApk != null) {
+            val deltaResult = tryBinaryDeltaDownload(
+                installedApk = installedApk,
+                dir = dir,
+                finalFile = finalFile,
+                release = release,
+                plan = plan,
+                onProgress = onProgress,
+            )
+            if (deltaResult != null) return deltaResult
+        }
+
+        return downloadFullApkResumable(dir, finalFile, release, onProgress)
+    }
+
+    private fun tryBinaryDeltaDownload(
+        installedApk: File,
+        dir: File,
+        finalFile: File,
+        release: AppReleaseInfo,
+        plan: ApkDeltaPlan,
+        onProgress: (DownloadProgress) -> Unit,
+    ): DownloadResult.ReadyToInstall? {
+        val deltaTmp = File(dir, "${release.apkName}.delta.tmp")
+        runCatching { deltaTmp.delete() }
+        var resolvedCdnUrl: String? = null
+
+        return try {
+            val verified = ApkDeltaAssembler.assemble(
+                localApk = installedApk,
+                outputFile = deltaTmp,
+                plan = plan,
+                fetchRange = { startOffset, length, writeChunk ->
+                    val endInclusive = startOffset + length - 1L
+                    var attemptUrl = resolvedCdnUrl ?: release.apkDownloadUrl
+                    var retriedFromOrigin = false
+                    while (true) {
+                        val (conn, finalUrl) = openRangeConnectionWithRedirects(
+                            urlStr = attemptUrl,
+                            rangeStart = startOffset,
+                            rangeEndInclusive = endInclusive,
+                        )
+                        try {
+                            val code = conn.responseCode
+                            if (code == HttpURLConnection.HTTP_PARTIAL) {
+                                resolvedCdnUrl = finalUrl
+                                conn.inputStream.use { input ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var remaining = length
+                                    while (remaining > 0L) {
+                                        val toRead = minOf(remaining, buffer.size.toLong()).toInt()
+                                        val n = input.read(buffer, 0, toRead)
+                                        if (n < 0) break
+                                        writeChunk(buffer, n)
+                                        remaining -= n
+                                    }
+                                    if (remaining != 0L) error("HTTP 206 流提前结束，剩余 $remaining B")
+                                }
+                                break
+                            } else if (!retriedFromOrigin && resolvedCdnUrl != null && code in listOf(401, 403, 404, 410)) {
+                                // Signed CDN URL expired; re-resolve from GitHub release URL once.
+                                resolvedCdnUrl = null
+                                attemptUrl = release.apkDownloadUrl
+                                retriedFromOrigin = true
+                            } else {
+                                error("CDN 未返回 HTTP 206 Partial Content（HTTP $code）")
+                            }
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
+                },
+                onProgress = { dp ->
+                    val label = when (dp.stage) {
+                        DeltaStage.COPYING_LOCAL -> "正在复用本机相同二进制块…"
+                        DeltaStage.DOWNLOADING_DELTA -> "增量下载差异块（${dp.completedRangeCount + 1}/${dp.totalRangeCount}）"
+                        DeltaStage.VERIFYING -> "正在校验增量合成 APK 的 SHA-256…"
+                    }
+                    onProgress(
+                        DownloadProgress(
+                            downloadedBytes = dp.downloadedBytes,
+                            totalBytes = dp.totalDownloadBytes,
+                            resumed = false,
+                            isDelta = true,
+                            reusedBytes = dp.reusedBytes,
+                            completedChunks = dp.completedRangeCount,
+                            totalChunks = dp.totalRangeCount,
+                            stageLabel = label,
+                        ),
+                    )
+                },
+            )
+
+            val expectedSha = release.expectedSha256
+            val matchesExpected = expectedSha == null ||
+                ApkDeltaAssembler.sha256OfFile(deltaTmp).equals(expectedSha, ignoreCase = true)
+            if (!verified || !matchesExpected) {
+                runCatching { deltaTmp.delete() }
+                return null
+            }
+
+            if (finalFile.exists()) runCatching { finalFile.delete() }
+            if (!deltaTmp.renameTo(finalFile)) {
+                deltaTmp.copyTo(finalFile, overwrite = true)
+                runCatching { deltaTmp.delete() }
+            }
+            DownloadResult.ReadyToInstall(
+                apkFile = finalFile,
+                sha256Verified = true,
+                usedDelta = true,
+                downloadedBytes = plan.downloadBytes,
+                reusedBytes = plan.reusedBytes,
+            )
+        } catch (_: Exception) {
+            runCatching { deltaTmp.delete() }
+            null
+        }
+    }
+
+    private fun downloadFullApkResumable(
+        dir: File,
+        finalFile: File,
+        release: AppReleaseInfo,
+        onProgress: (DownloadProgress) -> Unit,
+    ): DownloadResult {
         val partFile = File(dir, "${release.apkName}.part")
         var existingBytes = if (partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
         if (release.apkSizeBytes > 0L && existingBytes >= release.apkSizeBytes) {
@@ -238,6 +416,7 @@ object AppUpdateManager {
         var signedRelease: Triple<String, String, Long>? = null
         var debugApk: Triple<String, String, Long>? = null
         var checksumUrl: String? = null
+        val deltaUrlsByApkName = HashMap<String, String>()
 
         for (element in assets) {
             val item = element.jsonObject
@@ -247,6 +426,9 @@ object AppUpdateManager {
             if (name.isBlank() || dl.isBlank()) continue
             when {
                 name.equals("SHA256SUMS.txt", ignoreCase = true) -> checksumUrl = dl
+                name.endsWith(".apk.delta.json", ignoreCase = true) -> {
+                    deltaUrlsByApkName[name.removeSuffix(".delta.json").lowercase(Locale.US)] = dl
+                }
                 name.endsWith("-release-signed.apk", ignoreCase = true) -> signedRelease = Triple(name, dl, size)
                 name.endsWith("-debug.apk", ignoreCase = true) -> debugApk = Triple(name, dl, size)
             }
@@ -260,6 +442,7 @@ object AppUpdateManager {
         } ?: return null
 
         val isSigned = chosen.first.endsWith("-release-signed.apk", ignoreCase = true)
+        val deltaUrl = deltaUrlsByApkName[chosen.first.lowercase(Locale.US)]
         return ParsedRelease(
             info = AppReleaseInfo(
                 tagName = tag,
@@ -273,6 +456,7 @@ object AppUpdateManager {
                 apkSizeBytes = chosen.third,
                 expectedSha256 = null,
                 isSignedReleaseApk = isSigned,
+                deltaIndexUrl = deltaUrl,
             ),
             checksumUrl = checksumUrl,
         )
@@ -337,7 +521,14 @@ object AppUpdateManager {
         }
     }
 
-    private fun openConnectionWithRedirects(urlStr: String, rangeStart: Long): HttpURLConnection {
+    private fun openConnectionWithRedirects(urlStr: String, rangeStart: Long): HttpURLConnection =
+        openRangeConnectionWithRedirects(urlStr, rangeStart, rangeEndInclusive = null).first
+
+    private fun openRangeConnectionWithRedirects(
+        urlStr: String,
+        rangeStart: Long,
+        rangeEndInclusive: Long?,
+    ): Pair<HttpURLConnection, String> {
         var currentUrl = urlStr
         repeat(6) {
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
@@ -346,8 +537,12 @@ object AppUpdateManager {
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "YujianAndroid/${BuildConfig.VERSION_NAME}")
-                setRequestProperty("Accept", "application/vnd.github+json")
-                if (rangeStart > 0L) {
+                if (currentUrl.contains("api.github.com")) {
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
+                if (rangeEndInclusive != null) {
+                    setRequestProperty("Range", "bytes=$rangeStart-$rangeEndInclusive")
+                } else if (rangeStart > 0L) {
                     setRequestProperty("Range", "bytes=$rangeStart-")
                 }
             }
@@ -358,7 +553,7 @@ object AppUpdateManager {
                 if (loc.isNullOrBlank()) error("重定向地址为空")
                 currentUrl = URL(URL(currentUrl), loc).toString()
             } else {
-                return conn
+                return conn to currentUrl
             }
         }
         error("重定向次数过多")
